@@ -408,67 +408,6 @@ AnscGetFileProperty
         char*                       file_name
     );
 
-ANSC_STATUS
-AnscGetMimeType
-    (
-        ANSC_HANDLE                 hFile,
-        PULONG                      pulMediaType,
-        PULONG                      pulSubType
-    );
-
-ANSC_STATUS
-AnscCreateDirectory
-    (
-        char*                       dir_name
-    );
-
-ANSC_STATUS
-AnscDeleteDirectory
-    (
-        char*                       dir_name
-    );
-
-ANSC_STATUS
-AnscCopyDirectory
-    (
-        char*                       src_dir,
-        char*                       dst_dir
-    );
-
-ANSC_STATUS
-AnscMoveFile
-    (
-        char*                       src_file,
-        char*                       dst_file
-    );
-
-#ifdef  _ANSC_FILE_SEARCH_
-
-ANSC_HANDLE
-AnscSearchFirstFile
-    (
-        char*                       dir_name,
-        char*                       target_file_name,   /* can be wildcard, cannot be NULL */
-        PBOOL                       pbDirectory,
-        char*                       first_file_name     /* buffer size must large enough - 260 bytes */
-    );
-
-BOOL
-AnscSearchNextFile
-    (
-        ANSC_HANDLE                 hSearchContext,
-        PBOOL                       pbDirectory,
-        char*                       file_name
-    );
-
-void
-AnscCloseSearch
-    (
-        ANSC_HANDLE                 hSearchContext
-    );
-
-#endif
-
 
 /***********************************************************
             FUNCTIONS IMPLEMENTED IN ANSC_HASH.C
