@@ -142,31 +142,25 @@ HttpWctoRequest
 
     if ( pMyObject->TransState != HTTP_WCTO_STATE_INITIALIZED )
     {
-        return  ANSC_STATUS_UNAPPLICABLE;
+        return ANSC_STATUS_UNAPPLICABLE;
     }
-    else
-    {
-        pReqInfo = (PHTTP_REQUEST_INFO)AnscAllocateMemory(sizeof(HTTP_REQUEST_INFO));
 
-        if ( !pReqInfo )
-        {
-            return  ANSC_STATUS_RESOURCES;
-        }
+    pReqInfo = AnscAllocateMemory(sizeof(HTTP_REQUEST_INFO));
+    if ( !pReqInfo )
+    {
+        return ANSC_STATUS_RESOURCES;
     }
 
     pMyObject->hBspReqContext = hReqContext;
 
-    if ( TRUE )
-    {
-        pReqInfo->Method       = ulMethod;
-        pReqInfo->MajorVersion = 1;
-        pReqInfo->MinorVersion = 1;
-        pReqInfo->RequestUri   = *pReqUri;
-    }
+    pReqInfo->Method = ulMethod;
+    pReqInfo->MajorVersion = 1;
+    pReqInfo->MinorVersion = 1;
+    pReqInfo->RequestUri = *pReqUri;
 
-    pBmoReq->Reset     ((ANSC_HANDLE)pBmoReq);
-    pBmoReq->SetMboMode((ANSC_HANDLE)pBmoReq, HTTP_MBO_MODE_STORE  );
-    pBmoReq->SetReqInfo((ANSC_HANDLE)pBmoReq, (ANSC_HANDLE)pReqInfo);
+    pBmoReq->Reset((ANSC_HANDLE) pBmoReq);
+    pBmoReq->SetMboMode((ANSC_HANDLE) pBmoReq, HTTP_MBO_MODE_STORE);
+    pBmoReq->SetReqInfo((ANSC_HANDLE) pBmoReq, (ANSC_HANDLE) pReqInfo);
 
     /*
      * The User-Agent request-header field contains information about the user agent originating
@@ -183,27 +177,18 @@ HttpWctoRequest
      *
      *      User-Agent: CERN-LineMode/2.15 libwww/2.17b3
      */
-    pHttpHfoUserAgent = (PHTTP_HFO_USER_AGENT)AnscAllocateMemory(sizeof(HTTP_HFO_USER_AGENT));
-
+    pHttpHfoUserAgent = AnscAllocateMemory(sizeof(HTTP_HFO_USER_AGENT));
     if ( !pHttpHfoUserAgent )
     {
-        return  ANSC_STATUS_RESOURCES;
-    }
-    else
-    {
-        pHttpHfoUserAgent->HashIndex = 0;
-        pHttpHfoUserAgent->Flags     = 0;
-        pHttpHfoUserAgent->HeaderId  = HTTP_HEADER_ID_USER_AGENT;
-
-        AnscCopyString(pHttpHfoUserAgent->ProductToken, pSimpleClient->GetProductName((ANSC_HANDLE)pSimpleClient));
+        return ANSC_STATUS_RESOURCES;
     }
 
-    returnStatus =
-        pBmoReq->AddHeaderField
-            (
-                (ANSC_HANDLE)pBmoReq,
-                (ANSC_HANDLE)pHttpHfoUserAgent
-            );
+    pHttpHfoUserAgent->HashIndex = 0;
+    pHttpHfoUserAgent->Flags = 0;
+    pHttpHfoUserAgent->HeaderId = HTTP_HEADER_ID_USER_AGENT;
+    snprintf(pHttpHfoUserAgent->ProductToken, sizeof(pHttpHfoUserAgent->ProductToken), "%s", pSimpleClient->GetProductName((ANSC_HANDLE)pSimpleClient));
+
+    returnStatus = pBmoReq->AddHeaderField((ANSC_HANDLE) pBmoReq, (ANSC_HANDLE) pHttpHfoUserAgent);
 
     /*
      * The Host request-header field specifies the Internet host and port number of the resource
@@ -233,34 +218,37 @@ HttpWctoRequest
      * with a 400 (Bad Request) status code to any HTTP/1.1 request message which lacks a Host
      * header field.
      */
-    pHttpHfoHost = (PHTTP_HFO_HOST)AnscAllocateMemory(sizeof(HTTP_HFO_HOST));
-
+    pHttpHfoHost = AnscAllocateMemory(sizeof(HTTP_HFO_HOST));
     if ( !pHttpHfoHost )
     {
-        return  ANSC_STATUS_RESOURCES;
+        return ANSC_STATUS_RESOURCES;
+    }
+
+    pHttpHfoHost->HashIndex = 0;
+    pHttpHfoHost->Flags = 0;
+    pHttpHfoHost->HeaderId = HTTP_HEADER_ID_HOST;
+    pHttpHfoHost->HostPort = pReqUri->HostPort;
+
+#ifdef _ANSC_IPV6_COMPATIBLE_
+    if (strchr(pReqUri->HostName, ':'))
+    {
+        if (snprintf(pHttpHfoHost->HostName, sizeof(pHttpHfoHost->HostName), "[%s]", pReqUri->HostName) >= (int) sizeof(pHttpHfoHost->HostName))
+        {
+	    AnscFreeMemory(pHttpHfoHost);
+            return ANSC_STATUS_RESOURCES;
+        }
     }
     else
-    {
-        pHttpHfoHost->HashIndex = 0;
-        pHttpHfoHost->Flags     = 0;
-        pHttpHfoHost->HeaderId  = HTTP_HEADER_ID_HOST;
-
-        AnscCopyString(pHttpHfoHost->HostName, pReqUri->HostName);
-#ifdef _ANSC_IPV6_COMPATIBLE_
-        if ( _ansc_strchr(pHttpHfoHost->HostName, ':') )
-        {
-            _ansc_sprintf(pHttpHfoHost->HostName, "[%.*s]", (int)(sizeof(pHttpHfoHost->HostName) - sizeof("[]")), pReqUri->HostName);
-        }
 #endif
-        pHttpHfoHost->HostPort = pReqUri->HostPort;
+    {
+        if (snprintf(pHttpHfoHost->HostName, sizeof(pHttpHfoHost->HostName), "%s", pReqUri->HostName) >= (int) sizeof(pHttpHfoHost->HostName))
+        {
+            AnscFreeMemory(pHttpHfoHost);
+            return ANSC_STATUS_RESOURCES;
+        }
     }
 
-    returnStatus =
-        pBmoReq->AddHeaderField
-            (
-                (ANSC_HANDLE)pBmoReq,
-                (ANSC_HANDLE)pHttpHfoHost
-            );
+    returnStatus = pBmoReq->AddHeaderField((ANSC_HANDLE) pBmoReq, (ANSC_HANDLE) pHttpHfoHost);
 
     /*
      * This object is only responsible for constructing the most basic Http request message while
@@ -270,139 +258,64 @@ HttpWctoRequest
      */
     switch ( ulMethod )
     {
-        case    HTTP_METHOD_CODE_OPTIONS :
+        case HTTP_METHOD_CODE_OPTIONS:
+            returnStatus = pMyObject->DoOptions((ANSC_HANDLE) pMyObject, (ANSC_HANDLE) pBmoReq);
+            break;
 
-                returnStatus =
-                    pMyObject->DoOptions
-                        (
-                            (ANSC_HANDLE)pMyObject,
-                            (ANSC_HANDLE)pBmoReq
-                        );
+        case HTTP_METHOD_CODE_GET:
+            returnStatus = pMyObject->DoGet((ANSC_HANDLE) pMyObject, (ANSC_HANDLE) pBmoReq);
+            break;
 
-                break;
+        case HTTP_METHOD_CODE_HEAD:
+            returnStatus = pMyObject->DoHead((ANSC_HANDLE) pMyObject, (ANSC_HANDLE) pBmoReq);
+            break;
 
-        case    HTTP_METHOD_CODE_GET :
+        case HTTP_METHOD_CODE_POST:
+            returnStatus = pMyObject->DoPost((ANSC_HANDLE) pMyObject, (ANSC_HANDLE) pBmoReq);
+            break;
 
-                returnStatus =
-                    pMyObject->DoGet
-                        (
-                            (ANSC_HANDLE)pMyObject,
-                            (ANSC_HANDLE)pBmoReq
-                        );
+        case HTTP_METHOD_CODE_PUT:
+            returnStatus = pMyObject->DoPut((ANSC_HANDLE) pMyObject, (ANSC_HANDLE) pBmoReq);
+            break;
 
-                break;
+        case HTTP_METHOD_CODE_DELETE:
+            returnStatus = pMyObject->DoDelete((ANSC_HANDLE) pMyObject, (ANSC_HANDLE) pBmoReq);
+            break;
 
-        case    HTTP_METHOD_CODE_HEAD :
+        case HTTP_METHOD_CODE_TRACE:
+            returnStatus = pMyObject->DoTrace((ANSC_HANDLE) pMyObject, (ANSC_HANDLE) pBmoReq);
+            break;
 
-                returnStatus =
-                    pMyObject->DoHead
-                        (
-                            (ANSC_HANDLE)pMyObject,
-                            (ANSC_HANDLE)pBmoReq
-                        );
+        case HTTP_METHOD_CODE_CONNECT:
+            returnStatus = pMyObject->DoConnect((ANSC_HANDLE) pMyObject, (ANSC_HANDLE) pBmoReq);
+            break;
 
-                break;
-
-        case    HTTP_METHOD_CODE_POST :
-
-                returnStatus =
-                    pMyObject->DoPost
-                        (
-                            (ANSC_HANDLE)pMyObject,
-                            (ANSC_HANDLE)pBmoReq
-                        );
-
-                break;
-
-        case    HTTP_METHOD_CODE_PUT :
-
-                returnStatus =
-                    pMyObject->DoPut
-                        (
-                            (ANSC_HANDLE)pMyObject,
-                            (ANSC_HANDLE)pBmoReq
-                        );
-
-                break;
-
-        case    HTTP_METHOD_CODE_DELETE :
-
-                returnStatus =
-                    pMyObject->DoDelete
-                        (
-                            (ANSC_HANDLE)pMyObject,
-                            (ANSC_HANDLE)pBmoReq
-                        );
-
-                break;
-
-        case    HTTP_METHOD_CODE_TRACE :
-
-                returnStatus =
-                    pMyObject->DoTrace
-                        (
-                            (ANSC_HANDLE)pMyObject,
-                            (ANSC_HANDLE)pBmoReq
-                        );
-
-                break;
-
-        case    HTTP_METHOD_CODE_CONNECT :
-
-                returnStatus =
-                    pMyObject->DoConnect
-                        (
-                            (ANSC_HANDLE)pMyObject,
-                            (ANSC_HANDLE)pBmoReq
-                        );
-
-                break;
-
-        default :
-
-                break;
+        default:
+            break;
     }
 
-    returnStatus =
-        pBspIf->Polish
-            (
-                pBspIf->hOwnerContext,
-                (ANSC_HANDLE)pBmoReq,
-                pMyObject->hBspReqContext
-            );
+    returnStatus = pBspIf->Polish(pBspIf->hOwnerContext, (ANSC_HANDLE) pBmoReq, pMyObject->hBspReqContext);
 
     if ( returnStatus != ANSC_STATUS_SUCCESS )
     {
-        return  returnStatus;
+        return returnStatus;
     }
-    else
+
+    /* process the request for client authentication */
+
+    returnStatus = pCasIf->ProcessRequest(pCasIf->hOwnerContext, (ANSC_HANDLE) pBmoReq);
+
+    if ( returnStatus == ANSC_STATUS_SUCCESS )
     {
-        /* process the request for client authentication */
-        returnStatus = 
-            pCasIf->ProcessRequest
-                (
-                    pCasIf->hOwnerContext,
-                    (ANSC_HANDLE)pBmoReq
-                );
+        returnStatus = pMyObject->Send((ANSC_HANDLE) pMyObject, (ANSC_HANDLE) pBmoReq, HTTP_WCTO_SFLAG_HEADERS | HTTP_WCTO_SFLAG_BODY);
 
         if ( returnStatus == ANSC_STATUS_SUCCESS )
         {
-            returnStatus =
-                pMyObject->Send
-                    (
-                        (ANSC_HANDLE)pMyObject,
-                        (ANSC_HANDLE)pBmoReq,
-                        HTTP_WCTO_SFLAG_HEADERS | HTTP_WCTO_SFLAG_BODY
-                    );
-
-            if ( returnStatus == ANSC_STATUS_SUCCESS )
-            {
-                pMyObject->TransState = HTTP_WCTO_STATE_REQ_SENT;
-            }
+            pMyObject->TransState = HTTP_WCTO_STATE_REQ_SENT;
         }
     }
 
-    return  returnStatus;
+    return returnStatus;
 }
 
 
