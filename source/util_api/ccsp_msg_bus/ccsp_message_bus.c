@@ -90,7 +90,8 @@ extern DEADLOCK_ARRAY*  deadlock_detection_log;
 extern void* CcspBaseIf_Deadlock_Detection_Thread(void *);
 extern void rbusFilter_InitFromMessage(rbusFilter_t* filter, rbusMessage msg);
 extern void rbusEventData_appendToMessage(rbusEvent_t* event, rbusFilter_t filter, uint32_t interval, uint32_t duration, int32_t componentId, rbusMessage msg);
-
+extern void rbusObject_initFromMessage(rbusObject_t* obj, rbusMessage msg);
+extern void rbusObject_appendToMessage(rbusObject_t obj, rbusMessage msg);
 // GLOBAL VAR
 
 // TYPE DEF
@@ -132,10 +133,6 @@ static int               CCSP_Message_Bus_Register_Path_Priv(void*, const char*,
 static int               CCSP_Message_Bus_Register_Path_Priv_rbus(void*, rbus_callback_t, void*);
 static int               thread_path_message_func_rbus(const char * destination, const char * method, rbusMessage in, void * user_data, rbusMessage *out, const rtMessageHeader* hdr);
 static int               analyze_reply(DBusMessage*, DBusMessage*, DBusMessage**);
-static int tunnelStatus_signal_rbus(const char * destination, const char * method, rbusMessage request, void * user_data, rbusMessage *response, const rtMessageHeader* hdr);
-static int webcfg_signal_rbus (const char * destination, const char * method, rbusMessage request, void * user_data, rbusMessage *response, const rtMessageHeader* hdr);
-static int wifiDbStatus_signal_rbus(const char * destination, const char * method, rbusMessage request, void * user_data, rbusMessage *response, const rtMessageHeader* hdr);
-static int telemetry_send_signal_rbus(const char * destination, const char * method, rbusMessage request, void * user_data, rbusMessage *response, const rtMessageHeader* hdr);
 static int cssp_event_subscribe_override_handler_rbus(char const* object,  char const* paramName,  char const* eventName, char const* listener, int added, int componentId, int interval, int duration, rbusFilter_t filter, void* userData);
 static void Ccsp_Rbus_ReadPayload(rbusMessage payload, int32_t* componentId, int32_t* interval, int32_t* duration, rbusFilter_t* filter);
 
@@ -1045,44 +1042,40 @@ CCSP_Message_Bus_Init
                 {
                     if(strcmp(component_id,"eRT.com.cisco.spvtg.ccsp.tr069pa") == 0)
                     {
-                        if((err = rbus_registerEvent(component_id,CCSP_DIAG_COMPLETE_SIGNAL,NULL,NULL)) != RBUSCORE_SUCCESS)
-                            RBUS_LOG_ERR("%s : rbus_registerEvent returns Err: %d for diagCompleteSignal\n", __FUNCTION__, err);
+                        rbusDataElement_t dataElements[2] = {
+                            {CCSP_DIAG_COMPLETE_SIGNAL, RBUS_ELEMENT_TYPE_EVENT, {NULL, NULL, NULL, NULL, NULL, NULL}},
+                            {"eRT.com.cisco.spvtg.ccsp.tr069pa.parameterValueChangeSignal()", RBUS_ELEMENT_TYPE_METHOD, {NULL, NULL, NULL, NULL, NULL, NULL}}
+                        };
+                        rc = rbus_regDataElements(handle, 2, dataElements);
+                        if(rc != RBUS_ERROR_SUCCESS)
+                        {
+                            CcspTraceWarning(("%s: rbus_regDataElements failed: %d\n", component_id,rc));
+                        }
                     }
                     else if(strcmp(component_id,"eRT.com.cisco.spvtg.ccsp.rm") == 0)
                     {
-                        if((err = rbus_registerEvent(component_id,CCSP_SYSTEM_REBOOT_SIGNAL,NULL,NULL)) != RBUSCORE_SUCCESS)
-                            RBUS_LOG_ERR("%s : rbus_registerEvent returns Err: %d for systemRebootSignal", __FUNCTION__, err);
-                    }
-                    else if(strcmp(component_id,"eRT.com.cisco.spvtg.ccsp.webpaagent") == 0)
-                    {
-                        rbus_method_table_entry_t table[1] = {
-                            {"webconfigSignal", (void*)bus_info, webcfg_signal_rbus},
+                        rbusDataElement_t dataElements[1] = {
+                            {CCSP_SYSTEM_REBOOT_SIGNAL, RBUS_ELEMENT_TYPE_EVENT, {NULL, NULL, NULL, NULL, NULL, NULL}}
                         };
-                        if(( err = rbus_registerMethodTable(component_id, table, 1) != RBUSCORE_SUCCESS ))
-                        {
-                            RBUS_LOG_ERR("%s : rbus_registerMethodTable returns Err: %d",  __FUNCTION__, err);
-                        }
+                        rc = rbus_regDataElements(bus_info->rbus_handle, 1, dataElements);
+                        if(rc != RBUS_ERROR_SUCCESS)
+                            RBUS_LOG_ERR("%s : rbus_regDataElements returns Err: %d for systemRebootSignal", __FUNCTION__, rc);
                     }
-                    else if(strcmp(component_id,"eRT.com.cisco.spvtg.ccsp.wifi") == 0)
+                    char get_attributes_method_name[RBUS_MAX_NAME_LENGTH] = {0};
+                    char set_attributes_method_name[RBUS_MAX_NAME_LENGTH] = {0};
+                    char get_health_method_name[RBUS_MAX_NAME_LENGTH] = {0};
+                    snprintf(get_attributes_method_name, RBUS_MAX_NAME_LENGTH, "%s.%s", component_id, "GetAttributes()" );
+                    snprintf(set_attributes_method_name, RBUS_MAX_NAME_LENGTH, "%s.%s", component_id, "SetAttributes()" );
+                    snprintf(get_health_method_name, RBUS_MAX_NAME_LENGTH, "%s.%s", component_id, "GetHealth()" );
+                    rbusDataElement_t dataElements[3] = {
+                           {get_attributes_method_name, RBUS_ELEMENT_TYPE_METHOD, {NULL, NULL, NULL, NULL, NULL, NULL}},
+                           {set_attributes_method_name, RBUS_ELEMENT_TYPE_METHOD, {NULL, NULL, NULL, NULL, NULL, NULL}},
+                           {get_health_method_name, RBUS_ELEMENT_TYPE_METHOD, {NULL, NULL, NULL, NULL, NULL, NULL}}                   
+                    };
+                    rc = rbus_regDataElements(handle, 3, dataElements);
+                    if(rc != RBUS_ERROR_SUCCESS)
                     {
-                        rbus_method_table_entry_t table[2] = {
-                            {"TunnelStatus", (void*)bus_info, tunnelStatus_signal_rbus},
-                            {"WifiDbStatus", (void*)bus_info, wifiDbStatus_signal_rbus},
-                        };
-                        if(( err = rbus_registerMethodTable(component_id, table, 2) != RBUSCORE_SUCCESS ))
-                        {
-                            RBUS_LOG_ERR("%s : rbus_registerMethodTable returns Err: %d",  __FUNCTION__, err);
-                        }
-                    }
-                    else if(strcmp(component_id,"eRT.com.cisco.spvtg.ccsp.telemetry") == 0)
-                    {
-                        rbus_method_table_entry_t table[1] = {
-                            {CCSP_TELEMETRY_DATA_SIGNAL, (void*)bus_info, telemetry_send_signal_rbus}, 
-                        };
-                        if(( err = rbus_registerMethodTable(component_id, table, 1) != RBUSCORE_SUCCESS ))
-                        {
-                            RBUS_LOG_ERR("%s : rbus_registerMethodTable returns Err: %d",  __FUNCTION__, err);
-                        }
+                       CcspTraceWarning(("%s: rbus_regDataElements failed: %d for getAttributes\n", component_id,rc));
                     }
                 }
             }
@@ -1970,50 +1963,6 @@ static int thread_path_message_func_rbus(const char * destination, const char * 
             bus_info->freefunc(invalidParameterName);
             return DBUS_HANDLER_RESULT_HANDLED;
         }
-        else if(!strncmp(method, METHOD_GETPARAMETERATTRIBUTES, MAX_METHOD_NAME_LENGTH) && func->getParameterAttributes)
-        {
-            char **parameterNames = 0;
-            parameterAttributeStruct_t **val = 0;
-            int size = 0, result = 0, i = 0, param_size = 0;
-            int32_t tmp = 0;
-            rbusMessage_GetInt32(request, &param_size);
-
-            if(param_size)
-            {
-                parameterNames = bus_info->mallocfunc(param_size*sizeof(char *));
-                memset(parameterNames, 0, param_size*sizeof(char *));
-            }
-
-            for(i = 0; i < param_size; i++)
-            {
-                parameterNames[i] = NULL;
-                rbusMessage_GetString(request, (const char**)&parameterNames[i]);
-                CcspTraceDebug(("parameterNames[%d]: %s\n", i, parameterNames[i]));
-            }
-
-            size = 0;
-            result = func->getParameterAttributes(parameterNames, param_size, &size, &val , func->getParameterAttributes_data);
-            bus_info->freefunc(parameterNames);
-            rbusMessage_Init(response);
-            tmp = result;
-            rbusMessage_SetInt32(*response, tmp);
-            if( tmp == CCSP_SUCCESS )
-            {
-                rbusMessage_SetInt32(*response, (int32_t)size);
-
-                for(i = 0; i < size; i++)
-                {
-                    rbusMessage_SetString(*response, val[i]->parameterName);
-                    rbusMessage_SetInt32(*response, val[i]->notificationChanged);
-                    rbusMessage_SetInt32(*response, val[i]->notification);
-                    rbusMessage_SetInt32(*response, val[i]->accessControlChanged);
-                    rbusMessage_SetInt32(*response, val[i]->access);
-                    rbusMessage_SetInt32(*response, val[i]->accessControlBitmask);
-                }
-            }
-            free_parameterAttributeStruct_t(bus_info, size, val);
-            return DBUS_HANDLER_RESULT_HANDLED;
-        }
         else if(!strncmp(method, METHOD_COMMIT, MAX_METHOD_NAME_LENGTH) && func->setCommit)
         {
             int32_t tmp = 0, sessionId = 0, commit = 0;
@@ -2028,34 +1977,6 @@ static int thread_path_message_func_rbus(const char * destination, const char * 
             rbusMessage_Init(response);
             tmp = result;
             rbusMessage_SetInt32(*response, tmp); //result
-            return DBUS_HANDLER_RESULT_HANDLED;
-        }
-        else if(!strncmp(method, METHOD_SETPARAMETERATTRIBUTES, MAX_METHOD_NAME_LENGTH) && func->setParameterAttributes)
-        {
-            parameterAttributeStruct_t * parameterAttribute = 0;
-            int i = 0, sessionId = 0, param_size = 0, result = 0, tmp = 0;
-            rbusMessage_GetInt32(request, &sessionId);
-            rbusMessage_GetInt32(request, &param_size);
-            if(param_size > 0)
-            {
-                parameterAttribute = bus_info->mallocfunc(param_size*sizeof(parameterAttributeStruct_t));
-                memset(parameterAttribute, 0, param_size*sizeof(parameterAttributeStruct_t));
-            }
-            for(i = 0; i < param_size; i++)
-            {
-                rbusMessage_GetString(request, (const char**)&parameterAttribute[i].parameterName);
-                rbusMessage_GetInt32(request, (int32_t*)&parameterAttribute[i].notificationChanged);
-                rbusMessage_GetInt32(request, (int32_t*)&parameterAttribute[i].notification);
-                rbusMessage_GetInt32(request, (int32_t*)&parameterAttribute[i].access);
-                rbusMessage_GetInt32(request, (int32_t*)&parameterAttribute[i].accessControlChanged);
-                rbusMessage_GetInt32(request, (int32_t*)&parameterAttribute[i].accessControlBitmask);
-                rbusMessage_GetInt32(request, (int32_t*)&parameterAttribute[i].RequesterID);
-            }
-            result = func->setParameterAttributes(sessionId, parameterAttribute, param_size, func->setParameterAttributes_data);
-            rbusMessage_Init(response);
-            tmp = result;
-            rbusMessage_SetInt32(*response, tmp); //result
-            bus_info->freefunc(parameterAttribute);
             return DBUS_HANDLER_RESULT_HANDLED;
         }
         else if(!strncmp(method, METHOD_GETPARAMETERNAMES, MAX_METHOD_NAME_LENGTH) && func->getParameterNames)
@@ -2189,31 +2110,204 @@ static int thread_path_message_func_rbus(const char * destination, const char * 
             rbusMessage_SetInt32(*response, tmp); //result
             return DBUS_HANDLER_RESULT_HANDLED;
         }
-        else if (!strcmp(method, CCSP_PARAMETER_VALUE_CHANGE_SIGNAL) && func->parameterValueChangeSignal)
+        else if (!strncmp(method, METHOD_RPC, MAX_METHOD_NAME_LENGTH))
         {
-            parameterSigStruct_t *val = 0;
-            int param_size = 0, i = 0;
-
-            rbusMessage_GetInt32(request, (int32_t*)&param_size);
-
-            if(param_size)
+            char const* methodName = NULL;
+            int sessionId, hasInParam;
+            rbusObject_t inParams = NULL, outParams = NULL;
+            rbusProperty_t prop = NULL;
+            rbusValue_t value = NULL;
+            rbusValue_Init(&value);
+            rbusMessage_GetInt32(request, &sessionId);
+            rbusMessage_GetString(request, &methodName);
+            rbusMessage_GetInt32(request, &hasInParam);
+            if(strstr(methodName, ".GetHealth()"))
             {
-                val = bus_info->mallocfunc(param_size*sizeof(parameterSigStruct_t ));
-                memset(val, 0, param_size*sizeof(parameterSigStruct_t ));
-
+                int32_t result = 0;
+                result = func->getHealth();
+                rbusMessage_Init(response);
+                rbusMessage_SetInt32(*response, CCSP_SUCCESS);
+                rbusObject_Init(&outParams, NULL);
+                rbusObject_SetPropertyInt32(outParams, "status", result);
+                rbusObject_appendToMessage(outParams, *response);
+                rbusObject_Release(outParams);
+                CcspTraceDebug(("exiting METHOD_GETHEALTH with result %d\n", result));
+            }
+            else if (hasInParam && strstr(methodName, ".SetAttributes()"))
+            {
+                rbusObject_initFromMessage(&inParams, request);
+                parameterAttributeStruct_t * parameterAttribute = 0;
+                int result = 0, i = 0, param_size = 0;
+                int32_t tmp = 0;
+                prop = rbusObject_GetProperties(inParams);
+                param_size = rbusProperty_GetInt32(prop);
+                if(param_size > 0)
+                {
+                    parameterAttribute = bus_info->mallocfunc(param_size*sizeof(parameterAttributeStruct_t));
+                    memset(parameterAttribute, 0, param_size*sizeof(parameterAttributeStruct_t));
+                }
+                rbusObject_t child = rbusObject_GetChildren(inParams);
                 for(i = 0; i < param_size; i++)
                 {
-                    rbusMessage_GetString(request, &val[i].parameterName);
-                    rbusMessage_GetString(request, &val[i].oldValue);
-                    rbusMessage_GetString(request, &val[i].newValue);
-                    rbusMessage_GetInt32(request, (int32_t*)&val[i].type);
-                    rbusMessage_GetString(request, &val[i].subsystem_prefix);
-                    rbusMessage_GetInt32(request, (int32_t*)&val[i].writeID);
+                    if (child)
+                    {
+                        parameterAttribute[i].parameterName = AnscCloneString((char *)rbusObject_GetName(child));
+                        rbusProperty_t prop = rbusObject_GetProperties(child);
+                        parameterAttribute[i].notificationChanged  = rbusProperty_GetBoolean(prop);
+                        parameterAttribute[i].notification = rbusProperty_GetBoolean(prop = rbusProperty_GetNext(prop));
+                        parameterAttribute[i].access = rbusProperty_GetInt32(prop = rbusProperty_GetNext(prop));
+                        parameterAttribute[i].accessControlChanged = rbusProperty_GetBoolean(prop = rbusProperty_GetNext(prop));
+                        parameterAttribute[i].accessControlBitmask = rbusProperty_GetUInt32(prop = rbusProperty_GetNext(prop));
+                        parameterAttribute[i].RequesterID = rbusProperty_GetUInt32(rbusProperty_GetNext(prop));
+                    }
+                    child = rbusObject_GetNext(child);
+                }
+                if (inParams)
+                    rbusObject_Release(inParams);
+                result = func->setParameterAttributes(sessionId, parameterAttribute, param_size, func->setParameterAttributes_data);
+                rbusMessage_Init(response);
+                tmp = result;
+                rbusMessage_SetInt32(*response, tmp); //result
+                if (parameterAttribute)
+                {
+                    for(i = 0; i < param_size ; i++)
+                    {
+                        if(parameterAttribute[i].parameterName)
+                            AnscFreeMemory(parameterAttribute[i].parameterName);
+                    }
+                    bus_info->freefunc(parameterAttribute);
+                }
+                return DBUS_HANDLER_RESULT_HANDLED;
+            }
+            else if (hasInParam && strstr(methodName, ".GetAttributes()"))
+            {
+                rbusObject_initFromMessage(&inParams, request);
+                char **parameterNames = 0;
+                parameterAttributeStruct_t **val = 0;
+                int size = 0, result = 0, i = 0, param_size = 0;
+                int32_t tmp = 0;
+                prop = rbusObject_GetProperties(inParams);
+                while(prop)
+                {
+                    param_size++;
+                    prop = rbusProperty_GetNext(prop);
                 }
 
-                func->parameterValueChangeSignal(val, param_size,func->parameterValueChangeSignal_data);
+                if(param_size)
+                {
+                    parameterNames = bus_info->mallocfunc(param_size*sizeof(char *));
+                    memset(parameterNames, 0, param_size*sizeof(char *));
+                }
 
-                bus_info->freefunc(val);
+                prop = rbusObject_GetProperties(inParams);
+                for(i = 0; i < param_size; i++)
+                {
+                    parameterNames[i] = NULL;
+                    parameterNames[i] = AnscCloneString((char *)rbusProperty_GetName(prop));
+                    CcspTraceDebug(("getAttributes() parameterName[%d]: %s\n", i, parameterNames[i]));
+                    prop = rbusProperty_GetNext(prop);
+                }
+
+                if (inParams)
+                    rbusObject_Release(inParams);
+
+                result = func->getParameterAttributes(parameterNames, param_size, &size, &val, func->getParameterAttributes_data);
+                if (parameterNames)
+                {
+                    for(i = 0; i < param_size ; i++)
+                    {
+                        if(parameterNames[i])
+                            AnscFreeMemory(parameterNames[i]);
+                    }
+                    bus_info->freefunc(parameterNames);
+                }
+                tmp = result;
+                rbusMessage_Init(response);
+                rbusMessage_SetInt32(*response, tmp);
+                if( tmp == CCSP_SUCCESS )
+                {
+                   rbusObject_Init(&outParams, NULL);
+                   rbusValue_t value_size;
+                   rbusValue_Init(&value_size);
+                   rbusValue_SetInt32(value_size, size);
+                   rbusObject_SetValue(outParams, "size", value_size);
+                   rbusObject_t child_obj = NULL, previous = NULL;
+                   for (int i = 0; i <size; i++)
+                   {
+                       rbusObject_t Object = NULL;
+                       rbusObject_Init(&Object, val[i]->parameterName);
+                       rbusObject_SetPropertyBoolean(Object, "notificationChanged", val[i]->notificationChanged);
+                       rbusObject_SetPropertyBoolean(Object, "notification", val[i]->notification);
+                       rbusObject_SetPropertyInt32(Object, "access", val[i]->access);
+                       rbusObject_SetPropertyBoolean(Object, "accessControlChanged", val[i]->accessControlChanged);
+                       rbusObject_SetPropertyUInt32(Object, "accessControlBitmask", val[i]->accessControlBitmask);
+                       rbusObject_SetPropertyUInt32(Object, "RequesterID", val[i]->RequesterID);
+
+                       if(child_obj == NULL)
+                           child_obj = Object;
+                       if(previous != NULL)
+                       {
+                           rbusObject_SetNext(previous, Object);
+                           rbusObject_Release(Object);
+                       }
+                       previous = Object;
+                   }
+                   rbusObject_SetChildren(outParams, child_obj);
+                   rbusObject_Release(child_obj);
+                   rbusObject_appendToMessage(outParams, *response);
+                   rbusObject_Release(outParams);
+                }
+                free_parameterAttributeStruct_t(bus_info, size, val);
+                return DBUS_HANDLER_RESULT_HANDLED;
+            }
+            else if ((hasInParam && strstr(methodName, CCSP_PARAMETER_VALUE_CHANGE_SIGNAL)) && func->parameterValueChangeSignal)
+            {
+                rbusObject_initFromMessage(&inParams, request);
+                parameterSigStruct_t * val = 0;
+                int i = 0, param_size = 0;
+                prop = rbusObject_GetProperties(inParams);
+                param_size = rbusProperty_GetInt32(prop);
+                if(param_size > 0)
+                {
+                    val = bus_info->mallocfunc(param_size*sizeof(parameterSigStruct_t));
+                    memset(val, 0, param_size*sizeof(parameterSigStruct_t));
+                }
+                rbusObject_t child = rbusObject_GetChildren(inParams);
+                for(i = 0; i < param_size; i++)
+                {
+                    if (child)
+                    {
+                        val[i].parameterName    = AnscCloneString((char *)rbusObject_GetName(child));
+                        rbusProperty_t prop     = rbusObject_GetProperties(child);
+                        val[i].oldValue         = AnscCloneString((char *)rbusProperty_GetString(prop, NULL));
+                        val[i].newValue         = AnscCloneString((char *)rbusProperty_GetString(prop = rbusProperty_GetNext(prop), NULL));
+                        val[i].type             = rbusProperty_GetInt32(prop = rbusProperty_GetNext(prop));
+                        val[i].subsystem_prefix = AnscCloneString((char *)rbusProperty_GetString(prop = rbusProperty_GetNext(prop), NULL));
+                        val[i].writeID          = rbusProperty_GetInt32(prop = rbusProperty_GetNext(prop));                        
+                    }
+                    child = rbusObject_GetNext(child);
+                }
+                if (inParams)
+                    rbusObject_Release(inParams);
+                func->parameterValueChangeSignal(val, param_size, func->parameterValueChangeSignal_data);
+                rbusMessage_Init(response);
+                rbusMessage_SetInt32(*response, RBUS_ERROR_SUCCESS); //result
+                if (val)
+                {
+                    for(i = 0; i < param_size ; i++)
+                    {
+                        if(val[i].parameterName)
+                            AnscFreeMemory((void*)val[i].parameterName);
+                        if(val[i].oldValue)
+                            AnscFreeMemory((void*)val[i].oldValue);
+                        if(val[i].newValue)
+                            AnscFreeMemory((void*)val[i].newValue);
+                        if(val[i].subsystem_prefix)
+                            AnscFreeMemory((void*)val[i].subsystem_prefix);
+                    }
+                    bus_info->freefunc(val);
+                }
+                return DBUS_HANDLER_RESULT_HANDLED;
             }
         }
         else if((!strncmp(method, METHOD_SUBSCRIBE, MAX_METHOD_NAME_LENGTH)) || (!strncmp(method, METHOD_UNSUBSCRIBE, MAX_METHOD_NAME_LENGTH)))
@@ -2440,87 +2534,6 @@ static int thread_path_message_func_rbus(const char * destination, const char * 
     return 0;
 }
 
-static int webcfg_signal_rbus(const char * destination, const char * method, rbusMessage request, void * user_data, rbusMessage *response, const rtMessageHeader* hdr)
-{
-    UNREFERENCED_PARAMETER(response);
-    (void) destination;
-    (void) method;
-    (void) hdr;
-    int err = CCSP_Message_Bus_OK;
-    CCSP_MESSAGE_BUS_INFO *bus_info =(CCSP_MESSAGE_BUS_INFO *) user_data;
-    CCSP_Base_Func_CB* func = (CCSP_Base_Func_CB* )bus_info->CcspBaseIf_func;
-
-    RBUS_LOG ("%s Received %s", __FUNCTION__, method);
-    if ((func) && (func->webconfigSignal))
-    {
-        char* webconfig_data = 0;
-        RBUS_LOG_ERR("Handling : %s from Component: %s", method, bus_info->component_id);
-        rbusMessage_GetString(request, (char const**)&webconfig_data);
-        func->webconfigSignal(webconfig_data, func->webconfigSignal_data);
-    }
-    return err;
-}
-
-static int tunnelStatus_signal_rbus(const char * destination, const char * method, rbusMessage request, void * user_data, rbusMessage *response, const rtMessageHeader* hdr)
-{
-    UNREFERENCED_PARAMETER(response);
-    (void) destination;
-    (void) method;
-    (void) hdr;
-    int err = CCSP_Message_Bus_OK;
-    CCSP_MESSAGE_BUS_INFO *bus_info =(CCSP_MESSAGE_BUS_INFO *) user_data;
-    CCSP_Base_Func_CB* func = (CCSP_Base_Func_CB* )bus_info->CcspBaseIf_func;
-
-    RBUS_LOG ("%s Received %s", __FUNCTION__, method);
-    if (func->TunnelStatus)
-    {
-        char* tunnel_status = 0;
-        RBUS_LOG_ERR("Handling : %s from Component: %s", method, bus_info->component_id);
-        rbusMessage_GetString(request, (char const**)&tunnel_status);
-        func->TunnelStatus(tunnel_status, func->TunnelStatus_data);
-    }
-    return err;
-}
-
-static int wifiDbStatus_signal_rbus(const char * destination, const char * method, rbusMessage request, void * user_data, rbusMessage *response, const rtMessageHeader* hdr)
-{
-    UNREFERENCED_PARAMETER(response);
-    (void) destination;
-    (void) method;
-    (void) hdr;
-    int err = CCSP_Message_Bus_OK;
-    CCSP_MESSAGE_BUS_INFO *bus_info =(CCSP_MESSAGE_BUS_INFO *) user_data;
-    CCSP_Base_Func_CB* func = (CCSP_Base_Func_CB* )bus_info->CcspBaseIf_func;
-
-    RBUS_LOG ("%s Received %s", __FUNCTION__, method);
-    if ((func) && (func->WifiDbStatus))
-    {
-        char* wifidb_status = 0;
-        RBUS_LOG_ERR("Handling : %s from Component: %s", method, bus_info->component_id);
-        rbusMessage_GetString(request, (char const**)&wifidb_status);
-        func->WifiDbStatus(wifidb_status, func->WifiDbStatus_data);
-    }
-    return err;
-}
-
-static int telemetry_send_signal_rbus(const char * destination, const char * method, rbusMessage request, void * user_data, rbusMessage *response, const rtMessageHeader* hdr)
-{
-    UNREFERENCED_PARAMETER(response);
-    (void) destination;
-    (void) method;
-    (void) hdr;
-    int err = CCSP_Message_Bus_OK;
-    char* telemetry_data = NULL;
-    CCSP_MESSAGE_BUS_INFO *bus_info =(CCSP_MESSAGE_BUS_INFO *) user_data;
-    CCSP_Base_Func_CB* func = (CCSP_Base_Func_CB* )bus_info->CcspBaseIf_func;
-
-    if ((func) && (func->telemetryDataSignal))
-    {
-        rbusMessage_GetString(request, (const char**)&telemetry_data);
-        func->telemetryDataSignal(telemetry_data,func->telemetryDataSignal_data);
-    }
-    return err;
-}
 static int
 CCSP_Message_Bus_Register_Path_Priv_rbus
 (

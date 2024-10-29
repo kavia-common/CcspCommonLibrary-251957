@@ -588,7 +588,7 @@ int CcspBaseIf_SenddiagCompleteSignal(void * bus_handle);
 int CcspBaseIf_SendsystemReadySignal(void * bus_handle);
 int CcspBaseIf_SendsystemRebootSignal(void * bus_handle);
 int CcspBaseIf_SendsystemKeepaliveSignal(void * bus_handle);
-
+int CcspBaseIf_SendsystemRebootSignal_rbus(void * bus_handle, char *event);
 //Helper function to register base data modal
 int CcspBaseIf_registerBase(
     void* bus_handle,

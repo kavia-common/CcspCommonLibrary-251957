@@ -291,6 +291,156 @@ static rbusValueType_t rbus_GetDataType(enum dataType_e dt)
      }
 }
 
+int PSM_Set_Record_Value_rbus
+(
+    void* bus_handle,
+    int size,
+    parameterValStruct_t *val
+)
+{
+    int ret = -1;
+    CCSP_MESSAGE_BUS_INFO *bus_info = (CCSP_MESSAGE_BUS_INFO *)bus_handle;
+    rbusObject_t inParams = NULL, outParams = NULL;
+    rbusObject_Init(&inParams, NULL);
+    rbusProperty_t list = NULL;
+    for(int i = 0; i < size; i++)
+    {
+        rbusProperty_t prop;
+        rbusValue_t value = NULL;
+        rbusValue_Init(&value);
+        rbusValueType_t type = rbus_GetDataType(val[i].type);
+        rbusValue_SetFromString(value, type, val[i].parameterValue);
+        rbusProperty_Init(&prop, val[i].parameterName, value);
+        rbusValue_Release(value);
+        if (list == NULL)
+        {
+            list = prop;
+        }
+        else
+        {
+            rbusProperty_Append(list, prop);
+            rbusProperty_Release(prop);
+        }
+    }
+    rbusObject_SetProperties(inParams, list);
+    rbusProperty_Release(list);
+    int rbus_ret = rbusMethod_Invoke(bus_info->rbus_handle, "SetPSMRecordValue()", inParams, &outParams);
+    if(inParams) {
+        rbusObject_Release(inParams);
+    }
+    if (outParams)
+        rbusObject_Release(outParams);
+    if (RBUS_ERROR_SUCCESS != rbus_ret) {
+        ret = Rbus2_to_CCSP_error_mapper(rbus_ret);
+    }
+    else
+        ret = CCSP_SUCCESS;
+    return ret;
+}
+
+int PSM_Get_Record_Value_rbus
+(
+    void* bus_handle,
+    char * parameterNames[],
+    int param_size,
+    int *val_size,
+    parameterValStruct_t ***parameterval
+)
+{
+    int size = 0;
+    parameterValStruct_t **val = 0;
+    int ret = -1;
+    int i = 0;
+    char* pTmp = NULL;
+    CCSP_MESSAGE_BUS_INFO *bus_info = (CCSP_MESSAGE_BUS_INFO *)bus_handle;
+    rbusObject_t inParams = NULL, outParams = NULL;
+    rbusObject_Init(&inParams, NULL);
+    rbusProperty_t list = NULL;
+    for(i = 0; i < param_size; i++)
+    {
+        rbusProperty_t prop;
+        rbusProperty_Init(&prop, parameterNames[i], NULL);
+        if (list == NULL)
+        {
+            list = prop;
+        }
+        else
+        {
+            rbusProperty_Append(list, prop);
+            rbusProperty_Release(prop);
+        }
+    }
+    rbusObject_SetProperties(inParams, list);
+    rbusProperty_Release(list);
+    int rbus_ret = rbusMethod_Invoke(bus_info->rbus_handle,"GetPSMRecordValue()", inParams, &outParams);
+    if(inParams) {
+        rbusObject_Release(inParams);
+    }
+    if (RBUS_ERROR_SUCCESS == rbus_ret)
+    {
+        ret = CCSP_SUCCESS;
+        rbusProperty_t prop;
+        prop = rbusObject_GetProperties(outParams);
+        size = rbusProperty_Count(prop);
+        if(size)
+        {
+            *val_size = size;
+            val = bus_info->mallocfunc(size*sizeof(parameterValStruct_t *));
+            memset(val, 0, size*sizeof(parameterValStruct_t *));
+            rbusProperty_t next = rbusObject_GetProperties(outParams);
+            for (i = 0; i < size; i++)
+            {
+                val[i] = bus_info->mallocfunc(sizeof(parameterValStruct_t));
+                memset(val[i], 0, sizeof(parameterValStruct_t));
+                /*Get Name */
+                val[i]->parameterName = bus_info->mallocfunc(strlen(rbusProperty_GetName(next))+1);
+                strcpy_s(val[i]->parameterName, (strlen(rbusProperty_GetName(next))+1), rbusProperty_GetName(next));
+                rbusValue_t value = rbusProperty_GetValue(next);
+                /*Get Type*/
+                rbusValueType_t rbus_type = rbusValue_GetType(value);
+                rbus_type_to_ccsp_type(rbus_type, &val[i]->type);
+                /*Get Value*/
+                if (RBUS_BOOLEAN == rbus_type)
+                {
+                    int n = snprintf(pTmp, 0, "false") + 1;
+                    val[i]->parameterValue = bus_info->mallocfunc(n);
+                    snprintf(val[i]->parameterValue, (unsigned int)n, "%s", rbusValue_GetBoolean(value) ? "true" : "false");
+                }
+                else
+                {
+                    char* sValue = rbusValue_ToString(value, NULL, 0);
+                    if (sValue)
+                    {
+                        val[i]->parameterValue = bus_info->mallocfunc(strlen(sValue)+1);
+                        /*
+                         * LIMITATION
+                         * Below strcpy_s() api reverting to strcpy() api,
+                         * Because, safec has the limitation of copying only 4k ( RSIZE_MAX ) to destination pointer
+                         * And here, we have source pointer size more than 4k, i.e simetimes 190k also . So it won't copy to destination.
+                         */
+                        strcpy(val[i]->parameterValue, sValue);
+                        bus_info->freefunc(sValue);
+                    }
+                }
+                CcspTraceWarning((" PSM_GET_RBUS : %s Param [%d] Name = %s, Type = %d, Value = %s\n", bus_info->component_id, i,val[i]->parameterName, val[i]->type, val[i]->parameterValue));
+                next = rbusProperty_GetNext(next);
+            }
+        }
+        *parameterval = val;
+    }
+    else
+    {
+        ret = Rbus2_to_CCSP_error_mapper(rbus_ret);
+    }
+    if(outParams)
+        rbusObject_Release(outParams);
+    if(ret != CCSP_SUCCESS )
+        return ret;
+    if(size < 1)
+        return CCSP_CR_ERR_INVALID_PARAM;
+    return ret;
+}
+
 int CcspBaseIf_setParameterValues_rbus(
     void* bus_handle,
     const char* dst_component_id,
@@ -320,59 +470,12 @@ int CcspBaseIf_setParameterValues_rbus(
         *invalidParameterName = 0;
         return ret;
     }
-    
+
     CcspTraceWarning(("%s component calls SET with writeId:%u \n", bus_info->component_id, writeID));
-    /* Set for psm parameters */ 
+    /* Set for psm parameters */
     if(dst_component_id && (strstr(dst_component_id, ".psm")))
     {
-        const char *object_name = val[0].parameterName;
-        rbusCoreError_t err = RBUSCORE_SUCCESS;
-        char *writeID_str = writeid_to_string(writeID);
-        object_name = dst_component_id;
-        rbusMessage request, response;
-        rbusMessage_Init(&request);
-        rbusMessage_SetInt32(request, sessionId);
-        rbusMessage_SetString(request, writeID_str);
-        rbusMessage_SetInt32(request, size);
-        
-        for(i = 0; i < size; i++)
-        {
-            rbusMessage_SetString(request, val[i].parameterName);
-            rbusMessage_SetInt32(request, val[i].type);
-            rbusMessage_SetString(request, val[i].parameterValue);
-        }
-        rbusMessage_SetString(request, commit ? "TRUE" : "FALSE");
-        
-        RBUS_LOG("%s Calling rbus_invokeRemoteMethod for param on %s\n", __FUNCTION__, object_name);
-        if((err = rbus_invokeRemoteMethod(object_name, METHOD_SETPARAMETERVALUES, request, CcspBaseIf_timeout_rbus, &response)) != RBUSCORE_SUCCESS)
-        {
-            ret = Rbus_to_CCSP_error_mapper(err);
-            RBUS_LOG_ERR("SetParameterValues for param[0]=%s failed with Err: %d\n", val[0].parameterName, err);
-            return ret;
-        }
-        rbusMessage_GetInt32(response, &ret);
-        if((ret == CCSP_SUCCESS) || (ret == RBUS_RETURN_CODE_SUCCESS))
-        {
-            ret = CCSP_SUCCESS;
-            RBUS_LOG("Successfully Set the Value");
-        }
-        else
-        {
-            const char *str = NULL;
-            rbusMessage_GetString(response, &str); //invalid param
-            if(str)
-            {
-                errno_t rc = -1;
-                *invalidParameterName = bus_info->mallocfunc(strlen(str)+1);
-                rc = strcpy_s(*invalidParameterName, (strlen(str)+1), str);
-                ERR_CHK(rc);
-            }
-            else
-                *invalidParameterName = 0;
-            if(ret < CCSP_SUCCESS)
-                ret = Rbus2_to_CCSP_error_mapper(ret);
-        }
-        rbusMessage_Release(response);
+        ret = PSM_Set_Record_Value_rbus(bus_handle, size, val);
     }
     else if ((1 == size) && (!_is_wildcard_query(val[0].parameterName)))
     {
@@ -437,35 +540,22 @@ int CcspBaseIf_setParameterValues(
 }
 
 int CcspBaseIf_setCommit_rbus(
-    void* bus_handle,
-    const char* dst_component_id,
-    char* dbus_path,
-    int sessionId,
-    unsigned int writeID,
-    dbus_bool commit
-    )
+        void* bus_handle,
+        const char* dst_component_id,
+        char* dbus_path,
+        int sessionId,
+        unsigned int writeID,
+        dbus_bool commit
+        )
 {
-    UNREFERENCED_PARAMETER(bus_handle);
     UNREFERENCED_PARAMETER(dbus_path);
+    UNREFERENCED_PARAMETER(writeID);
     int ret = CCSP_SUCCESS;
-    rbusCoreError_t err = RBUSCORE_SUCCESS;
-    char *writeID_str = writeid_to_string(writeID);
-    rbusMessage request, response;
-
-    rbusMessage_Init(&request);
-    rbusMessage_SetInt32(request, sessionId);
-    rbusMessage_SetString(request, writeID_str);
-    rbusMessage_SetInt32(request, (int32_t)commit);
-
-     if((err = rbus_invokeRemoteMethod(dst_component_id , METHOD_COMMIT, request, CcspBaseIf_timeout_rbus, &response)) != RBUSCORE_SUCCESS)
-     {
-        ret = Rbus_to_CCSP_error_mapper(err);
-        RBUS_LOG_ERR("SetCommit on %s: failed with Error: %d\n", dst_component_id, err);
-        return ret;
-    }
-
-    rbusMessage_GetInt32(response, &ret);
-    rbusMessage_Release(response);
+    rbusError_t rbus_rc = RBUS_ERROR_SUCCESS;
+    rbusSetOptions_t opts = {commit, sessionId};
+    CCSP_MESSAGE_BUS_INFO *bus_info = (CCSP_MESSAGE_BUS_INFO *)bus_handle;
+    if ((rbus_rc = rbus_setCommit(bus_info->rbus_handle, dst_component_id, &opts)) != RBUS_ERROR_SUCCESS)
+        ret = Rbus2_to_CCSP_error_mapper(rbus_rc);
     return ret;
 }
 
@@ -512,79 +602,13 @@ int CcspBaseIf_getParameterValues_rbus(
     /*Get call for PSM parameters*/
     if(dst_component_id && strstr(dst_component_id, ".psm"))
     {
-        CcspTraceWarning(("\n %s component calls psm \n", bus_info->component_id));
-        const char *object_name = dst_component_id;
-        rbusMessage request, response;
-        int err = CCSP_FAILURE;
-        errno_t rc = -1;
-        int32_t type = 0;
-        rbusCoreError_t result = RBUSCORE_SUCCESS;
-        rbusMessage_Init(&request);
-        rbusMessage_SetString(request, bus_info->component_id);
-        rbusMessage_SetInt32(request, (int32_t)param_size);
-        for(i = 0; i < param_size; i++)
+        ret = PSM_Get_Record_Value_rbus(bus_handle, parameterNames, param_size, &size, &val);
+        if(ret == CCSP_SUCCESS)
         {
-            rbusMessage_SetString(request, parameterNames[i]);
+            *val_size = size;
+            for(i = 0; i < size; i++)
+                RBUS_LOG(" PSM Param [%d] Name = %s, Type = %d, Value = %s\n", i,val[i]->parameterName, val[i]->type, val[i]->parameterValue);
         }
-        RBUS_LOG("Calling rbus_invokeRemoteMethod for %s\n", object_name);
-        if((result = rbus_invokeRemoteMethod(object_name, METHOD_GETPARAMETERVALUES, request, CcspBaseIf_timeout_getval_rbus, &response)) != RBUSCORE_SUCCESS)
-        {
-            err = Rbus_to_CCSP_error_mapper(result);
-            RBUS_LOG_ERR("GetParameterValues for param[0]=%s failed with Error: %d\n", parameterNames[0], result);
-            return err;
-        }
-        rbusMessage_GetInt32(response, &ret);
-        if((ret == CCSP_SUCCESS) || (ret == RBUS_RETURN_CODE_SUCCESS))
-        {
-            ret = CCSP_SUCCESS;
-            rbusMessage_GetInt32(response, val_size);
-            RBUS_LOG("No. of o/p params: %d\n", *val_size);
-            if(*val_size)
-            {
-                val = bus_info->mallocfunc(*val_size*sizeof(parameterValStruct_t *));
-                memset(val, 0, *val_size*sizeof(parameterValStruct_t *));
-                const char *tmpbuf = NULL;
-                for(i = 0; i < *val_size; i++)
-                {
-                    val[i] = bus_info->mallocfunc(sizeof(parameterValStruct_t));
-                    memset(val[i], 0, sizeof(parameterValStruct_t));
-                    /* Get Name */
-                    tmpbuf = NULL;
-                    rbusMessage_GetString(response, &tmpbuf);
-                    val[i]->parameterName = bus_info->mallocfunc(strlen(tmpbuf)+1);
-                    rc = strcpy_s(val[i]->parameterName, (strlen(tmpbuf)+1), tmpbuf);
-                    ERR_CHK(rc);
-                    /* Get Type */
-                    rbusMessage_GetInt32(response, &type);
-                    if (type < RBUS_BOOLEAN)
-                    {
-                        /* Update the Type */
-                        val[i]->type = type;
-                        /* Get Value */
-                        tmpbuf = NULL;
-                        rbusMessage_GetString(response, &tmpbuf);
-                        val[i]->parameterValue = bus_info->mallocfunc(strlen(tmpbuf)+1);
-                        /*
-                         * LIMITATION
-                         * Below strcpy_s() api reverting to strcpy() api,
-                         * Because, safec has the limitation of copying only 4k ( RSIZE_MAX ) to destination pointer
-                         * And here, we have source pointer size more than 4k, i.e simetimes 190k also . So it won't copy to destination.
-                         */
-                        strcpy(val[i]->parameterValue, tmpbuf);
-                    }
-                    else
-                    {
-                        ccsp_handle_rbus_component_reply (bus_info, response, (rbusValueType_t) type, &val[i]->type, &val[i]->parameterValue);
-                    }
-                    RBUS_LOG("Param [%d] Name = %s, Type = %d, Value = %s\n", i,val[i]->parameterName, val[i]->type, val[i]->parameterValue);
-                }
-            }
-        }
-        else if(ret < CCSP_SUCCESS)
-        {
-            ret = Rbus2_to_CCSP_error_mapper(ret);
-        }
-        rbusMessage_Release(response);
     }
     else
     {
@@ -712,22 +736,21 @@ int CcspBaseIf_setParameterAttributes_rbus(
 {
     UNREFERENCED_PARAMETER(dbus_path);
     int i = 0, ret = CCSP_SUCCESS, ret1 = 0;
-    rbusCoreError_t err = RBUSCORE_SUCCESS;
     CCSP_MESSAGE_BUS_INFO *bus_info = (CCSP_MESSAGE_BUS_INFO *)bus_handle;
-    rbusMessage request, response;
+    rbusError_t result = RBUS_ERROR_SUCCESS;
+    rbusObject_t inParams, outParams = NULL;
+    char methodName[RBUS_MAX_NAME_LENGTH] = {0};
 
     if (0 == size)
     {
         CcspTraceWarning(("%s component calls SET attributes without the dml element name. Returning success as there no action taken\n", bus_info->component_id));
         return ret;
     }
-
     if (NULL == val)
     {
         CcspTraceWarning(("%s component calls SET with invalid attributes. Returning success as there no action taken\n", bus_info->component_id));
         return ret;
     }
-
 #ifdef USE_NOTIFY_COMPONENT
     parameterValStruct_t notif_val[1];
     char compo[256] = "eRT.com.cisco.spvtg.ccsp.notifycomponent";
@@ -753,19 +776,17 @@ int CcspBaseIf_setParameterAttributes_rbus(
     memset(PA_name,0,sizeof(PA_name));
     rc = strcpy_s(PA_name, sizeof(PA_name), bus_info->component_id);
     ERR_CHK(rc);
-
     if(strstr(PA_name, ".tr069pa"))
     {
             isTR069Req = 1;
     }
-
-    rbusMessage_Init(&request);
-    rbusMessage_SetInt32(request, sessionId);
-    rbusMessage_SetInt32(request, size);
-
+    rbusObject_t child_obj = NULL, previous = NULL;
+    rbusObject_Init(&inParams, NULL);
+    rbusObject_SetPropertyInt32(inParams, "param_size", size);
     for(i = 0; i < size; i++)
     {
-        rbusMessage_SetString(request, val[i].parameterName);
+        rbusObject_t Object = NULL;
+        rbusObject_Init(&Object, val[i].parameterName);
 #ifdef USE_NOTIFY_COMPONENT
         if(val[i].notificationChanged)
         {
@@ -780,34 +801,43 @@ int CcspBaseIf_setParameterAttributes_rbus(
             notification_count++;
         }
 #endif
-        rbusMessage_SetInt32(request, val[i].notificationChanged);
-        rbusMessage_SetInt32(request, val[i].notification);
-        rbusMessage_SetInt32(request, val[i].access);
-        rbusMessage_SetInt32(request, val[i].accessControlChanged);
-        rbusMessage_SetInt32(request, val[i].accessControlBitmask);
+        rbusObject_SetPropertyBoolean(Object, "notificationChanged", val[i].notificationChanged);
+        rbusObject_SetPropertyBoolean(Object, "notification", val[i].notification);
+        rbusObject_SetPropertyInt32(Object, "access", val[i].access);
+        rbusObject_SetPropertyBoolean(Object, "accessControlChanged", val[i].accessControlChanged);
+        rbusObject_SetPropertyUInt32(Object, "accessControlBitmask", val[i].accessControlBitmask);
         if(isTR069Req)
         {
             val[i].RequesterID = DSLH_MPA_ACCESS_CONTROL_ACS;
         }
         else
             val[i].RequesterID = 0;
-        
-        rbusMessage_SetInt32(request, val[i].RequesterID);
-    }
-
-    const char *object_name = val[0].parameterName;
-    if(dst_component_id)
-    {
-        if(strstr(dst_component_id, ".psm"))
+        rbusObject_SetPropertyUInt32(Object, "RequesterID", val[i].RequesterID);
+        if(child_obj == NULL)
+            child_obj = Object;
+        if(previous != NULL)
         {
-            object_name = dst_component_id;
+            rbusObject_SetNext(previous, Object);
+            rbusObject_Release(Object);
         }
+        previous = Object;
     }
+    rbusObject_SetChildren(inParams, child_obj);
+    rbusObject_Release(child_obj);
 
-    if((err = rbus_invokeRemoteMethod(object_name, METHOD_SETPARAMETERATTRIBUTES, request, CcspBaseIf_timeout_rbus, &response)) != RBUSCORE_SUCCESS)
+    snprintf(methodName, RBUS_MAX_NAME_LENGTH, "%s.%s", dst_component_id, "SetAttributes()");
+    result = rbusMethod_Invoke(bus_info->rbus_handle, methodName, inParams, &outParams);
+
+    rbusObject_Release(inParams);
+
+    if(NULL != outParams)
     {
-        ret = Rbus_to_CCSP_error_mapper(err);
-        RBUS_LOG_ERR("SetParameterAttributes on %s: RBUSErrCode: %d\n", dst_component_id, err);
+        rbusObject_Release(outParams);
+    }
+    if (result != CCSP_SUCCESS)
+    {
+        ret = Rbus_to_CCSP_error_mapper(result);
+        RBUS_LOG_ERR("setParameterAttributes on %s failed with Error: %d\n", dst_component_id, result);
         return ret;
     }
 
@@ -842,9 +872,6 @@ int CcspBaseIf_setParameterAttributes_rbus(
     if(p_notification_parameter)
         bus_info->freefunc(p_notification_parameter);
 #endif
-
-    rbusMessage_GetInt32(response, &ret);
-    rbusMessage_Release(response);
     return ret;
 }
 
@@ -860,6 +887,8 @@ int CcspBaseIf_setParameterAttributes(
     return CcspBaseIf_setParameterAttributes_rbus(bus_handle, dst_component_id, dbus_path, sessionId, val, size);
 }
 
+
+
 int CcspBaseIf_getParameterAttributes_rbus(
         void* bus_handle,
         const char* dst_component_id,
@@ -872,85 +901,78 @@ int CcspBaseIf_getParameterAttributes_rbus(
 {
     UNREFERENCED_PARAMETER(dbus_path);
     CCSP_MESSAGE_BUS_INFO *bus_info = (CCSP_MESSAGE_BUS_INFO *)bus_handle;
-    int i=0, err = CCSP_FAILURE, ret = CCSP_FAILURE;
-    rbusCoreError_t result = RBUSCORE_SUCCESS;
+    int ret = CCSP_SUCCESS;
+    rbusError_t result = RBUS_ERROR_SUCCESS;
+    rbusObject_t inParams, outParams = NULL;
+    rbusProperty_t list = NULL;
+    char methodName[RBUS_MAX_NAME_LENGTH] = {0};
     parameterAttributeStruct_t **val = 0;
     *val_size = 0;
-    rbusMessage request, response;
-    errno_t rc = -1;
-
-    if (0 == size)
+    rbusObject_Init(&inParams, NULL);
+    for(int i = 0; i < size; i++)
     {
-        CcspTraceWarning(("%s component calls GET attributes without the dml element name. Returning success as there no action taken\n", bus_info->component_id));
+        rbusProperty_t prop;
+        rbusProperty_Init(&prop, parameterNames[i], NULL);
+        if (list == NULL)
+        {
+            list = prop;
+        }
+        else
+        {
+            rbusProperty_Append(list, prop);
+            rbusProperty_Release(prop);
+        }
+    }
+    rbusObject_SetProperties(inParams, list);
+    rbusProperty_Release(list);
+    snprintf(methodName, RBUS_MAX_NAME_LENGTH, "%s.%s", dst_component_id, "GetAttributes()");
+    result = rbusMethod_Invoke(bus_info->rbus_handle, methodName, inParams, &outParams);
+    if(inParams)
+        rbusObject_Release(inParams);
+
+    if (result != CCSP_SUCCESS)
+    {
+        ret = Rbus_to_CCSP_error_mapper(result);
+        RBUS_LOG_ERR("getParameterAttributes on %s failed with Error: %d\n", dst_component_id, result);
+        if (NULL != outParams)
+        {
+            rbusObject_Release(outParams);
+        }
         return ret;
     }
-
-    for(i = 0; i < size; i++)
+    if(outParams)
     {
-        if(NULL == parameterNames[i])
+        rbusProperty_t prop = rbusObject_GetProperties(outParams);
+        if (prop)
         {
-            CcspTraceWarning(("%s component calls GET attributes with NULL parameter names. Returning success as there no action taken\n", bus_info->component_id));
-            return ret;
-        }
-    }
-
-    rbusMessage_Init(&request);
-    rbusMessage_SetInt32(request,size);
-    for(i = 0; i < size; i++)
-    {
-        rbusMessage_SetString(request, parameterNames[i]);
-    }
-
-    const char *object_name = parameterNames[0];
-    int param_len = strlen(parameterNames[0]);
-    if(dst_component_id)
-    {
-        if((parameterNames[0][param_len - 1] == '.') && (strstr(dst_component_id, ".psm")))
-        {
-            object_name = dst_component_id;
-        }
-    }
-
-     if((result = rbus_invokeRemoteMethod(object_name, METHOD_GETPARAMETERATTRIBUTES, request, CcspBaseIf_timeout_rbus, &response)) != RBUSCORE_SUCCESS)
-    {
-        err = Rbus_to_CCSP_error_mapper(result);
-        RBUS_LOG_ERR("getParameterAttributes on %s failed with Error: %d\n", dst_component_id, result);
-        return err;
-    }
-
-    rbusMessage_GetInt32(response, &ret);
-    if( ret == CCSP_SUCCESS )
-    {
-        rbusMessage_GetInt32(response, val_size);
-        if(*val_size)
-        {
-            val = bus_info->mallocfunc(*val_size*sizeof(parameterAttributeStruct_t *));
+            int param_size = rbusValue_GetInt32(rbusProperty_GetValue(prop));
+            *val_size = param_size;
+            val = bus_info->mallocfunc(param_size*sizeof(parameterAttributeStruct_t *));
             memset(val, 0, *val_size*sizeof(parameterAttributeStruct_t *));
-            const char *tmpbuf = NULL;
 
-            for(i = 0; i < *val_size; i++)
+            rbusObject_t child = rbusObject_GetChildren(outParams);
+            for (int i = 0; i < param_size; i++)
             {
-                val[i] = bus_info->mallocfunc(sizeof(parameterAttributeStruct_t));
-                memset(val[i], 0, sizeof(parameterAttributeStruct_t));
-                tmpbuf = NULL;
-                rbusMessage_GetString(response, &tmpbuf);
-                val[i]->parameterName = bus_info->mallocfunc(strlen(tmpbuf)+1);
-                rc = strcpy_s(val[i]->parameterName, (strlen(tmpbuf)+1), tmpbuf);
-                ERR_CHK(rc);
-                rbusMessage_GetInt32(response, (int32_t*)&val[i]->notificationChanged);
-                rbusMessage_GetInt32(response, (int32_t*)&val[i]->notification);
-                rbusMessage_GetInt32(response, (int32_t*)&val[i]->accessControlChanged);
-                rbusMessage_GetInt32(response, (int32_t*)&val[i]->access);
-                rbusMessage_GetInt32(response, (int32_t*)&val[i]->accessControlBitmask);
+                if (child)
+                {
+                    val[i] = bus_info->mallocfunc(sizeof(parameterAttributeStruct_t));
+                    memset(val[i], 0, sizeof(parameterAttributeStruct_t));
+                    char const* parameterName    = rbusObject_GetName(child);
+                    val[i]->parameterName        = bus_info->mallocfunc(strlen(parameterName)+1);
+                    strcpy_s(val[i]->parameterName, strlen(parameterName)+1, parameterName);
+                    rbusProperty_t prop = rbusObject_GetProperties(child);
+                    val[i]->notificationChanged  = rbusProperty_GetBoolean(prop);
+                    val[i]->notification = rbusProperty_GetBoolean(prop = rbusProperty_GetNext(prop));
+                    val[i]->access = rbusProperty_GetInt32(prop = rbusProperty_GetNext(prop));
+                    val[i]->accessControlChanged = rbusProperty_GetBoolean(prop = rbusProperty_GetNext(prop));
+                    val[i]->accessControlBitmask = rbusProperty_GetUInt32(prop = rbusProperty_GetNext(prop));
+                    val[i]->RequesterID = rbusProperty_GetUInt32(rbusProperty_GetNext(prop));
+                }
+                child = rbusObject_GetNext(child);
             }
         }
+        rbusObject_Release(outParams);
     }
-    else if(ret < CCSP_SUCCESS)
-    {
-        ret = Rbus2_to_CCSP_error_mapper(ret);
-    }
-
-    rbusMessage_Release(response);
     *parameterAttributeval = val;
     return ret;
 }
@@ -1000,42 +1022,22 @@ int CcspBaseIf_AddTblRow_rbus(
     int *instanceNumber
     )
 {
-    UNREFERENCED_PARAMETER(bus_handle);
     UNREFERENCED_PARAMETER(dbus_path);
+    UNREFERENCED_PARAMETER(sessionId);
+    UNREFERENCED_PARAMETER(dst_component_id);
     int ret = CCSP_SUCCESS;
-    rbusCoreError_t err = RBUSCORE_SUCCESS;
-    int32_t tmp = 0;
-    rbusMessage request, response;
+    rbusError_t rc = RBUS_ERROR_SUCCESS;
 
     if(objectName == NULL || instanceNumber == NULL ||  objectName[0] == '\0' || objectName[strlen(objectName)-1] != '.')
     {
         return CCSP_ERR_INVALID_PARAMETER_VALUE;
     }
-    rbusMessage_Init(&request);
-    rbusMessage_SetInt32(request, sessionId);
-    rbusMessage_SetString(request, objectName);
-
-    if((err = rbus_invokeRemoteMethod(dst_component_id, METHOD_ADDTBLROW, request, CcspBaseIf_timeout_rbus, &response)) != RBUSCORE_SUCCESS)
+    CCSP_MESSAGE_BUS_INFO *bus_info = (CCSP_MESSAGE_BUS_INFO *)bus_handle;
+    if((rc = rbusTable_addRow(bus_info->rbus_handle, objectName, NULL, (unsigned int *)instanceNumber)) != RBUS_ERROR_SUCCESS)
     {
-        ret = Rbus_to_CCSP_error_mapper(err);
-        RBUS_LOG_ERR("AddTblRow for %s failed with Error: %d\n", dst_component_id, err);
-        return ret;
+        ret = Rbus2_to_CCSP_error_mapper(rc);
+        RBUS_LOG_ERR("AddTblRow for %s failed with Error: %d\n", dst_component_id, ret);
     }
-
-    rbusMessage_GetInt32(response, &ret); //result
-    rbusMessage_GetInt32(response, &tmp); //inst num
-
-    rbusMessage_Release(response);
-    *instanceNumber = tmp;
-
-    /* If the component that owns the table is rbus-2.0 component, the return code will be different. */
-    if (RBUS_RETURN_CODE_SUCCESS == ret)
-        ret = CCSP_SUCCESS;
-    else if(ret < CCSP_SUCCESS)
-    {
-        ret = Rbus2_to_CCSP_error_mapper(ret);
-    }
-
     return ret;
 }
 
@@ -1059,32 +1061,21 @@ int CcspBaseIf_DeleteTblRow_rbus(
     char * objectName
     )
 {
-    UNREFERENCED_PARAMETER(bus_handle);
     UNREFERENCED_PARAMETER(dbus_path);
+    UNREFERENCED_PARAMETER(sessionId);
+    UNREFERENCED_PARAMETER(dst_component_id);
+    rbusError_t rc = RBUS_ERROR_SUCCESS;
     int ret = CCSP_SUCCESS;
-    rbusCoreError_t err = RBUSCORE_SUCCESS;
-    rbusMessage request, response;
-
-    rbusMessage_Init(&request);
-    rbusMessage_SetInt32(request, sessionId);
-    rbusMessage_SetString(request, objectName);
-
-     if((err = rbus_invokeRemoteMethod(dst_component_id, METHOD_DELETETBLROW, request, CcspBaseIf_timeout_rbus, &response)) != RBUSCORE_SUCCESS)
+    CCSP_MESSAGE_BUS_INFO *bus_info = (CCSP_MESSAGE_BUS_INFO *)bus_handle;
+    if(objectName == NULL ||  objectName[0] == '\0')
     {
-        RBUS_LOG_ERR("DeleteTblRow on %s failed with Error: %d\n", dst_component_id, err);
-        return CCSP_FAILURE;
+        return CCSP_ERR_INVALID_PARAMETER_VALUE;
     }
-    rbusMessage_GetInt32(response, &ret);
-    rbusMessage_Release(response);
-
-    /* If the component that owns the table is rbus-2.0 component, the return code will be different. */
-    if (RBUS_RETURN_CODE_SUCCESS == ret)
-        ret = CCSP_SUCCESS;
-    else if(ret < CCSP_SUCCESS)
+    if((rc = rbusTable_removeRow(bus_info->rbus_handle, objectName))!= RBUS_ERROR_SUCCESS)
     {
-        ret = Rbus2_to_CCSP_error_mapper(ret);
+        ret = Rbus2_to_CCSP_error_mapper(rc);
+        RBUS_LOG_ERR("DeleteTblRow on %s failed with Error: %d\n", dst_component_id, ret);
     }
-
     return ret;
 }
 
@@ -1149,11 +1140,7 @@ int CcspBaseIf_getParameterNames_rbus(
         {
             ret = CCSP_SUCCESS;
             prop = rbusObject_GetProperties(outParams);
-            while(prop)
-            {
-                val_size++;
-                prop = rbusProperty_GetNext(prop);
-            }
+            val_size = rbusProperty_Count(prop);
             if(val_size)
             {
                 *size = val_size;
@@ -1402,38 +1389,24 @@ CcspBaseIf_GetNextLevelInstances
  * are registered, Cr will set its property Device.CR.SystemReady to true, which will
  * send a value-change event to all listeners.
  */
-static rbusCoreError_t registerComponentWithCr_rbus(const char *component_name)
+static int registerComponentWithCr_rbus(rbusHandle_t rbus_handle, const char *component_name)
 {
-    rbusCoreError_t err = RBUSCORE_SUCCESS;
-    rbusMessage request, response;
-
-    rbusMessage_Init(&request);
-    /*pack the message the specific way rbus 2.0 requires*/
-    rbusMessage_SetInt32(request, 0);
-    rbusMessage_SetString(request, "Device.CR.RegisterComponent()"); 
-    rbusMessage_SetInt32(request, 1); /*hasInParam*/
-    rbusMessage_SetString(request, NULL);/*object name*/
-    rbusMessage_SetInt32(request, 0);/*object type*/
-    rbusMessage_SetInt32(request, 1);/*num properties*/
-    rbusMessage_SetString(request, "name");/*the name property*/
-    rbusMessage_SetInt32(request, RBUS_STRING);/*the value type*/
-    rbusMessage_SetBytes(request, (uint8_t const*)component_name, strlen(component_name)+1);/*the actual value*/
-    rbusMessage_SetInt32(request, 0);/*object child object count*/
-
-    if((err = rbus_invokeRemoteMethod("Device.CR.RegisterComponent()", METHOD_RPC, request, 1000, &response)) == RBUSCORE_SUCCESS)
+    int err = RBUS_ERROR_SUCCESS;
+    rbusObject_t inParams = NULL, outParams = NULL;
+    rbusObject_Init(&inParams, NULL);
+    rbusValue_t Value;
+    rbusValue_Init(&Value);
+    rbusValue_SetString(Value, component_name);
+    rbusObject_SetValue(inParams, "name", Value);
+    rbusValue_Release(Value);
+    err = rbusMethod_Invoke(rbus_handle, "Device.CR.RegisterComponent()", inParams, &outParams);
+    if (inParams)
     {
-        int returnCode = 0;
-        rbusMessage_GetInt32(response, &returnCode);
-        rbusMessage_Release(response);
-        if(returnCode != 0)
-        {
-            RBUS_LOG_ERR("registerComponentWithCr for Device.CR.RegisterComponent() for %s got returnCode Err: %d\n", component_name, returnCode);
-            err = RBUSCORE_ERROR_GENERAL;
-        }
+        rbusObject_Release(inParams);
     }
-    else
+    if(err != 0)
     {
-        RBUS_LOG_ERR("registerComponentWithCr for Device.CR.RegisterComponent() for %s returned with Err: %d\n", component_name, err);
+        RBUS_LOG_ERR("registerComponentWithCr for Device.CR.RegisterComponent() for %s got returnCode Err: %d\n", component_name, err);
     }
     return err;
 }
@@ -1449,7 +1422,6 @@ int CcspBaseIf_registerCapabilities_rbus(
         int size
         )
 {
-    UNREFERENCED_PARAMETER(bus_handle);
     UNREFERENCED_PARAMETER(component_version);
     UNREFERENCED_PARAMETER(dst_component_id);
     UNREFERENCED_PARAMETER(dbus_path);
@@ -1457,35 +1429,39 @@ int CcspBaseIf_registerCapabilities_rbus(
     int i = 0;
     int failedIndex = 0;
     int ret = CCSP_SUCCESS;
-    rbusCoreError_t err = RBUSCORE_SUCCESS;
-
+    int err;
+    CCSP_MESSAGE_BUS_INFO *bus_info = (CCSP_MESSAGE_BUS_INFO *)bus_handle;
     for(i = 0; i < size; i++)
     {
-        if((err = rbus_addElement(component_name, name_space[i].name_space)) != RBUSCORE_SUCCESS)
+        rbusDataElement_t dataElements[1] = {
+            {name_space[i].name_space, RBUS_ELEMENT_TYPE_PROPERTY, {NULL, NULL, NULL, NULL, NULL, NULL}}
+        };
+        if ((err = rbus_regDataElements(bus_info->rbus_handle, 1, dataElements)) != RBUS_ERROR_SUCCESS)
         {
             RBUS_LOG_ERR("addElement: %s failed with Err: %d\n", name_space[i].name_space, err);
             failedIndex = i + 1;
             break;
         }
     }
-
-    if (RBUSCORE_SUCCESS == err)
+    if (RBUS_ERROR_SUCCESS == err)
     {
-        if((err = registerComponentWithCr_rbus(component_name)) != RBUSCORE_SUCCESS)
+        if((err = registerComponentWithCr_rbus(bus_info->rbus_handle, component_name)) != RBUS_ERROR_SUCCESS)
         {
             /* Remove all elements when registration with CR has failed */
             failedIndex = size;
         }
     }
-
-    if (RBUSCORE_SUCCESS != err)
+    if (RBUS_ERROR_SUCCESS != err)
     {
         RBUS_LOG_ERR("unregister all the params are we failed to register a param\n");
         for(i = 0; i < failedIndex; i++)
         {
-            if((err = rbus_removeElement(component_name, name_space[i].name_space)) != RBUSCORE_SUCCESS)
+            rbusDataElement_t dataElements[1] = {
+                {name_space[i].name_space, RBUS_ELEMENT_TYPE_PROPERTY, {NULL, NULL, NULL, NULL, NULL, NULL}}
+            };
+            if ((err = rbus_unregDataElements(bus_info->rbus_handle, 1, dataElements)) !=  RBUS_ERROR_SUCCESS)
             {
-                RBUS_LOG_ERR("removeElement: %s failed with Err: %d\n", name_space[i].name_space, err);
+                RBUS_LOG_ERR("rbus_unregDataElements: %s failed with Err: %d\n", name_space[i].name_space, err);
             }
         }
         ret = CCSP_FAILURE;
@@ -1513,16 +1489,19 @@ int CcspBaseIf_unregisterNamespace_rbus (
     const char *component_name,
     const char *name_space)
 {
-    UNREFERENCED_PARAMETER(bus_handle);
     UNREFERENCED_PARAMETER(dst_component_id);
-    RBUS_LOG("%s calling rbus_removeElement for %s with component %s\n", __FUNCTION__, name_space, component_name);
-
-    if(RBUSCORE_SUCCESS != rbus_removeElement(component_name, name_space))
+    UNREFERENCED_PARAMETER(component_name);
+    int err = -1;
+    CCSP_MESSAGE_BUS_INFO *bus_info = (CCSP_MESSAGE_BUS_INFO *)bus_handle;
+    RBUS_LOG("%s calling rbus_unregDataElements for %s \n", __FUNCTION__, name_space);
+    rbusDataElement_t dataElements[1] = {
+        {(char*)name_space, RBUS_ELEMENT_TYPE_PROPERTY, {NULL, NULL, NULL, NULL, NULL, NULL}}
+    };
+    if ((err = rbus_unregDataElements(bus_info->rbus_handle, 1, dataElements)) !=  RBUS_ERROR_SUCCESS)
     {
-        RBUS_LOG("%s rbus_removeElement fails\n", __FUNCTION__);
+        RBUS_LOG_ERR("removeElement: %s failed with Err: %d\n", name_space, err);
         return CCSP_FAILURE;
     }
-
     RBUS_LOG("%s rbus_removeElement succeeds\n", __FUNCTION__);
     return CCSP_SUCCESS;
 }
@@ -1728,7 +1707,6 @@ int CcspBaseIf_discNamespaceSupportedByComponent_rbus (
     if(ret == RBUSCORE_SUCCESS)
     {
         int i;
-        RBUS_LOG("%s returns num_elements as %d\n", __FUNCTION__, num_elements);
         if(num_elements)
         {
             val = bus_info->mallocfunc(num_elements * sizeof(name_spaceType_t *));
@@ -1740,11 +1718,10 @@ int CcspBaseIf_discNamespaceSupportedByComponent_rbus (
                 val[i]->name_space = bus_info->mallocfunc(strlen(elements[i])+1);
                 rc = strcpy_s(val[i]->name_space, (strlen(elements[i])+1), elements[i]);
                 ERR_CHK(rc);
-                RBUS_LOG("%s returns name_space %d as %s\n", __FUNCTION__, i, val[i]->name_space);
+                RBUS_LOG("%s name_space %d as %s\n", __FUNCTION__, i, val[i]->name_space);
             }
         }
 
-        RBUS_LOG("exiting %s\n", __FUNCTION__);
         if(elements)
         {
              for(i = 0; i < num_elements; i++)
@@ -2190,49 +2167,6 @@ int CcspBaseIf_informEndOfSession (
     return CcspBaseIf_informEndOfSession_rbus (bus_handle, dst_component_id, sessionID);
 }
 
-/* For rbus2.0 based component, Health is a parameter you get. */
-int CcspBaseIf_getHealth_rbus2(
-    void* bus_handle,
-    const char* dst_component_id,
-    int *health
-    )
-{
-    int ret = CCSP_SUCCESS;
-    char* parameterNames[1];
-    char param[256];
-    int size;
-    parameterValStruct_t** value = 0;
-
-    *health = 0;
-
-    /*strip any eRT. prefix*/
-    snprintf(param, 256, "%s.Health", dst_component_id + (strncmp(dst_component_id, "eRT.", 4) ? 0 : 4));
-    parameterNames[0] = param;
-
-    ret = CcspBaseIf_getParameterValues_rbus(
-              bus_handle,
-              dst_component_id,
-              NULL,
-              parameterNames,
-              1,
-              &size,
-              &value );
-
-    if(ret == CCSP_SUCCESS  && size >= 1)
-    {
-        CcspTraceDebug(("%s %s is %s\n", __FUNCTION__, param, value[0]->parameterValue));
-        *health = atoi(value[0]->parameterValue);
-        free_parameterValStruct_t(bus_handle, size, value);
-    }
-    else
-    {
-        CcspTraceError(("%s CcspBaseIf_getParameterValues_rbus %s failed ret=%d\n", __FUNCTION__, param, ret));
-    }
-
-    return ret;
-}
-
-
 int CcspBaseIf_getHealth_rbus(
     void* bus_handle,
     const char* dst_component_id,
@@ -2240,31 +2174,36 @@ int CcspBaseIf_getHealth_rbus(
     int *health)
 {
     UNREFERENCED_PARAMETER(dbus_path);
-
-    /*call CcspBaseIf_getHealth_rbus2 for any rbus2.0 based components*/
-    if(strstr(dst_component_id, CCSP_DBUS_INTERFACE_CR))
+    CCSP_MESSAGE_BUS_INFO *bus_info = (CCSP_MESSAGE_BUS_INFO *)bus_handle;
+    int ret = CCSP_SUCCESS;
+    char methodName[256];
+    rbusObject_t outParams = NULL;
+    int32_t status = 0;
+    if (dst_component_id == NULL)
     {
-        return CcspBaseIf_getHealth_rbus2(bus_handle, dst_component_id, health);
+        CcspTraceError(("%s  failed with dst_component_id is NULL failed\n", __FUNCTION__));
+        return CCSP_FAILURE;
+    }
+    *health = 0;
+    snprintf(methodName, RBUS_MAX_NAME_LENGTH, "%s.%s", dst_component_id, "GetHealth()");
+    int ret_val = rbusMethod_Invoke(bus_info->rbus_handle, methodName, NULL, &outParams);
+    if((ret_val == RBUS_ERROR_SUCCESS) || (ret_val == CCSP_SUCCESS))
+    {
+        rbusObject_GetPropertyInt32(outParams, "status", &status);
+        *health = (int)status;
+        CcspTraceError(("%s: %s status =%d\n", __FUNCTION__, methodName, status));
     }
     else
     {
-        rbusCoreError_t err = RBUSCORE_SUCCESS;
-        int32_t status = 0;
-        rbusMessage request, response;
-
-        rbusMessage_Init(&request);
-        if((err = rbus_invokeRemoteMethod(dst_component_id, METHOD_GETHEALTH, request, CcspBaseIf_timeout_rbus, &response)) != RBUSCORE_SUCCESS)
-        {
-            RBUS_LOG_ERR("GetHealth on %s failed with Error: %d\n", dst_component_id, err);
-            return CCSP_FAILURE;
-        }
-
-        rbusMessage_GetInt32(response, &status);
-        RBUS_LOG("exiting CcspBaseIf_getHealth_rbus with status %d\n", status);
-        *health = (int)status;
-        rbusMessage_Release(response);
+      if(ret_val > CCSP_SUCCESS)
+          ret = ret_val;
+      else
+        ret = Rbus2_to_CCSP_error_mapper(ret_val);
+      CcspTraceError(("%s: %s error: %d\n", __FUNCTION__, methodName, ret));
     }
-    return CCSP_SUCCESS;
+    if(outParams)
+        rbusObject_Release(outParams);
+    return ret;
 }
 
 int CcspBaseIf_getHealth(
@@ -2291,7 +2230,7 @@ BOOLEAN waitConditionReady(void* hMBusHandle, const char* dst_component_id, char
     {
         //to call TAD dbus message to check TAD is ready
         ret = CcspBaseIf_getHealth(hMBusHandle, dst_component_id, dbus_path, &health);
-	    if(health != CCSP_COMMON_COMPONENT_HEALTH_Green || CCSP_SUCCESS != ret)//CCSP_COMMON_COMPONENT_HEALTH_Green
+        if(health != CCSP_COMMON_COMPONENT_HEALTH_Green || CCSP_SUCCESS != ret)//CCSP_COMMON_COMPONENT_HEALTH_Green
         {
             CCSP_Msg_SleepInMilliSeconds(TIME_INTERVAL);
             printf("%s try to check %s health for %d times, health is %d\n", src_component_id, dst_component_id, times, health);
@@ -2526,35 +2465,48 @@ int CcspBaseIf_SendparameterValueChangeSignal_rbus (
 {
     int32_t utmp = 0, tmp = 0;
     int i = 0;
-    rbusCoreError_t err = RBUSCORE_SUCCESS;
-    rbusMessage request;
-    rbusMessage response;
-
-    rbusMessage_Init(&request);
-    rbusMessage_SetInt32(request, size);
-
-    for(i = 0; i < size; i++)
-    {
-        rbusMessage_SetString(request, val[i].parameterName);
-        rbusMessage_SetString(request, val[i].oldValue);
-        rbusMessage_SetString(request, val[i].newValue);
-        tmp = val[i].type;
-        rbusMessage_SetInt32(request, tmp);
-        rbusMessage_SetString(request, val[i].subsystem_prefix);
-        utmp = val[i].writeID;
-        rbusMessage_SetInt32(request, (int32_t)utmp);
-    }
-
+    int ret = CCSP_SUCCESS;
+    rbusObject_t inParams, outParams = NULL;
     CCSP_MESSAGE_BUS_INFO *bus_info = (CCSP_MESSAGE_BUS_INFO *)bus_handle;
-    err = rbus_invokeRemoteMethod("eRT.com.cisco.spvtg.ccsp.tr069pa", "parameterValueChangeSignal", request, CcspBaseIf_timeout_rbus, &response);
-    if(err != RBUSCORE_SUCCESS)
+    rbusValue_t value_size;
+    rbusValue_Init(&value_size);
+    rbusValue_SetInt32(value_size, size);
+    rbusObject_Init(&inParams, NULL);
+    rbusObject_SetValue(inParams, "size", value_size);
+    rbusObject_t child_obj = NULL, previous = NULL;
+    for (i = 0; i <size; i++)
     {
-        RBUS_LOG_ERR("SendparameterValueChangeSignal returns Err: %d for bus_info->component_id =%s\n", err,bus_info->component_id);
-        return CCSP_FAILURE;
+        rbusObject_t Object = NULL;
+        rbusObject_Init(&Object, val[i].parameterName);
+        rbusObject_SetPropertyString(Object, "oldValue", val[i].oldValue);
+        rbusObject_SetPropertyString(Object, "newValue", val[i].newValue);
+        tmp = val[i].type;
+        rbusObject_SetPropertyInt32(Object, "type", tmp);
+        rbusObject_SetPropertyString(Object, "subsystem_prefix", val[i].subsystem_prefix);
+        utmp = val[i].writeID;
+        rbusObject_SetPropertyInt32(Object, "writeID", (int32_t)utmp);
+        if(child_obj == NULL)
+            child_obj = Object;
+        if(previous != NULL)
+        {
+            rbusObject_SetNext(previous, Object);
+            rbusObject_Release(Object);
+        }
+        previous = Object;
     }
-
-    rbusMessage_Release(response);
-    return CCSP_SUCCESS;
+    rbusObject_SetChildren(inParams, child_obj);
+    rbusObject_Release(child_obj);
+    int rbus_ret = rbusMethod_Invoke(bus_info->rbus_handle, "eRT.com.cisco.spvtg.ccsp.tr069pa.parameterValueChangeSignal()", inParams, &outParams);
+    rbusObject_Release(inParams);
+    if(outParams) {
+        rbusObject_Release(outParams);
+    }
+    if (rbus_ret != RBUS_ERROR_SUCCESS)
+    {
+        ret = Rbus2_to_CCSP_error_mapper(rbus_ret);
+        RBUS_LOG_ERR("SendparameterValueChangeSignal returns Err: %d for bus_info->component_id =%s\n", ret, bus_info->component_id);
+    }
+    return ret;
 }
 
 int CcspBaseIf_SendparameterValueChangeSignal (
@@ -2580,35 +2532,6 @@ int CcspBaseIf_SendtransferFailedSignal (
     return CcspBaseIf_SendSignal_rbus(bus_handle, "transferFailedSignal");
 }
 
-int CcspBaseIf_SenddeviceProfileChangeSignal_rbus (
-    void* bus_handle,
-    char *component_name,
-    char *component_dbus_path,
-    dbus_bool isAvailable
-)
-{
-    int ret = CCSP_SUCCESS;
-    rbusCoreError_t err = RBUSCORE_SUCCESS;
-
-    rbusMessage request;
-    rbusMessage_Init(&request);
-    rbusMessage_SetString(request,component_name);
-    rbusMessage_SetString(request,component_dbus_path);
-    rbusMessage_SetInt32(request, (int32_t)isAvailable);
-
-    CCSP_MESSAGE_BUS_INFO *bus_info = (CCSP_MESSAGE_BUS_INFO *)bus_handle;
-    RBUS_LOG("%s : rbus_publishEvent object_name: %s  :: event_name : %s :: \n", __FUNCTION__, bus_info->component_id, "deviceProfileChangeSignal");
-    err = rbus_publishEvent(bus_info->component_id,"deviceProfileChangeSignal",request);
-    if (err != RBUSCORE_SUCCESS)
-    {
-        RBUS_LOG_ERR("publishEvent object name: %s returns Err: %d\n", bus_info->component_id, err);
-        ret = CCSP_FAILURE;
-    }
-    rbusMessage_Release(request);
-
-    return ret;
-}
-
 
 int CcspBaseIf_SenddeviceProfileChangeSignal (
     void* bus_handle,
@@ -2617,7 +2540,12 @@ int CcspBaseIf_SenddeviceProfileChangeSignal (
     unsigned char isAvailable
 )
 {
-    return CcspBaseIf_SenddeviceProfileChangeSignal_rbus(bus_handle,component_name,component_dbus_path,isAvailable); 
+    UNREFERENCED_PARAMETER(bus_handle);
+    UNREFERENCED_PARAMETER(component_name);
+    UNREFERENCED_PARAMETER(component_dbus_path);
+    UNREFERENCED_PARAMETER(isAvailable);
+    RBUS_LOG_ERR("%s : not supported! \n", __FUNCTION__);
+    return CCSP_FAILURE;
 }
 
 #if 0 /* Commenting this part as sessionID is taken care of session_mgr of rbus */
@@ -2659,33 +2587,14 @@ int CcspBaseIf_SendcurrentSessionIDSignal (
 }
 #endif
 
-void* CcspBaseIf_SendTelemetryDataSignal_rbus(void* telemetry_data)
-{
-  rbusCoreError_t ret = RBUSCORE_SUCCESS;
-  rbusMessage out;
-  rbusMessage response;
-  rbusMessage_Init(&out);
-  char* Telemetry_data = (char*)telemetry_data;
-  rbusMessage_SetString(out, Telemetry_data);
-  if((ret = rbus_invokeRemoteMethod("eRT.com.cisco.spvtg.ccsp.telemetry", CCSP_TELEMETRY_DATA_SIGNAL,out, CcspBaseIf_timeout_rbus, &response)) != RBUSCORE_SUCCESS)
-  {
-            RBUS_LOG_ERR("SendTelemetryDataSignal for telemetry data:%s returns with Error: %d\n",Telemetry_data, ret);
-  }
-  rbusMessage_Release(response);
-  return NULL;
-}
-
 int CcspBaseIf_SendTelemetryDataSignal (
     void* bus_handle,
     char* telemetry_data
 )
 {
     UNREFERENCED_PARAMETER(bus_handle);
-    pthread_t thread_id;
-
-    pthread_create(&thread_id, NULL, CcspBaseIf_SendTelemetryDataSignal_rbus, (void*)telemetry_data); 
-    pthread_join(thread_id, NULL); 
-    return CCSP_SUCCESS;
+    UNREFERENCED_PARAMETER(telemetry_data);
+    return CCSP_FAILURE;
 }
 
 #if 0
@@ -2797,101 +2706,16 @@ int CcspBaseIf_SendSignal_WithData_rbus(
 
 #endif
 
-int CcspBaseIf_TunnelStatus_Tr181_Signal_rbus (
-    void* bus_handle,
-    char* TunnelStatus
-)
-{
-    UNREFERENCED_PARAMETER(bus_handle);
-    int ret = CCSP_SUCCESS;
-    rbusCoreError_t err = RBUSCORE_SUCCESS;
-    rbusMessage request, response;
-
-    rbusMessage_Init(&request);
-    rbusMessage_SetString(request,TunnelStatus);
-    RBUS_LOG("%s : rbus_publishEvent :: event_name : %s :: \n", __FUNCTION__,
-                                                "Device.X_COMCAST-COM_GRE.Tunnel.1.TunnelStatus");
-    if((err = rbus_invokeRemoteMethod("eRT.com.cisco.spvtg.ccsp.wifi",
-                                     "Device.X_COMCAST-COM_GRE.Tunnel.1.TunnelStatus", request,
-                                      CcspBaseIf_timeout_rbus, &response)) != RBUSCORE_SUCCESS)
-    {
-        RBUS_LOG_ERR(" TunnelStatus_Tr181_Signal for eRT.com.cisco.spvtg.ccsp.wifi failed & returns with Error: %d\n"
-                                                                                , err);
-        ret = CCSP_FAILURE;
-    }
-    rbusMessage_Release(response);
-    return ret;
-}
-
-int CcspBaseIf_TunnelStatusSignal_rbus (
-    void* bus_handle,
-    char* TunnelStatus
-)
-{
-    UNREFERENCED_PARAMETER(bus_handle);
-    int ret = CCSP_SUCCESS;
-    rbusCoreError_t err = RBUSCORE_SUCCESS;
-    rbusMessage request, response;
-
-    rbusMessage_Init(&request);
-    rbusMessage_SetString(request,TunnelStatus);
-    RBUS_LOG("%s : rbus_publishEvent :: event_name : %s :: \n", __FUNCTION__, "TunnelStatus");
-    if((err = rbus_invokeRemoteMethod("eRT.com.cisco.spvtg.ccsp.wifi", "TunnelStatus", request, CcspBaseIf_timeout_rbus, &response)) != RBUSCORE_SUCCESS)
-    {
-        RBUS_LOG_ERR("TunnelStatus failed for eRT.com.cisco.spvtg.ccsp.wifi & returns with Error: %d\n", err);
-        ret = CCSP_FAILURE;
-    }
-    rbusMessage_Release(response);
-    return ret;
-}
-
-int CcspBaseIf_WifiDbStatusSignal_rbus (
-    void* bus_handle,
-    char* WifiDbStatus
-)
-{
-    UNREFERENCED_PARAMETER(bus_handle);
-    int ret = CCSP_SUCCESS;
-    rbusCoreError_t err = RBUSCORE_SUCCESS;
-    rbusMessage request, response;
-
-    rbusMessage_Init(&request);
-    rbusMessage_SetString(request,WifiDbStatus);
-    RBUS_LOG("%s : rbus_publishEvent :: event_name : %s :: \n", __FUNCTION__, "WifiDbStatus");
-    if((err = rbus_invokeRemoteMethod("eRT.com.cisco.spvtg.ccsp.wifi", "WifiDbStatus", request, CcspBaseIf_timeout_rbus, &response)) != RBUSCORE_SUCCESS)
-    {
-        RBUS_LOG_ERR("WifiDbStatus failed for & eRT.com.cisco.spvtg.ccsp.wifi returns with RbusErrCode: %d\n", err);
-        ret = CCSP_FAILURE;
-    }
-    rbusMessage_Release(response);
-    return ret;
-}
-
 int CcspBaseIf_SendSignal_WithData(
     void * bus_handle,
     char *event,
     char* data
 )
 {
+    UNREFERENCED_PARAMETER(bus_handle);
+    UNREFERENCED_PARAMETER(data);
     CcspTraceInfo(("Entering %s, event is %s\n", __FUNCTION__, event));
-
-    if (strcmp(event, "TunnelStatus") == 0)
-    {
-        return CcspBaseIf_TunnelStatusSignal_rbus(bus_handle,data);
-    }
-
-    if (strcmp(event, "WifiDbStatus") == 0)
-    {
-        return CcspBaseIf_WifiDbStatusSignal_rbus(bus_handle,data);
-    }
-
-    if (strcmp(event, "Device.X_COMCAST-COM_GRE.Tunnel.1.TunnelStatus") == 0)
-    {
-        return CcspBaseIf_TunnelStatus_Tr181_Signal_rbus(bus_handle,data);
-    }
-
     RBUS_LOG_ERR("%s unsupported function in rbus is called, please check\n", __FUNCTION__);
-
     return CCSP_FAILURE;
 }
 
@@ -2907,7 +2731,7 @@ int CcspBaseIf_SendsystemReadySignal(void * bus_handle)
 
 int CcspBaseIf_SendsystemRebootSignal(void * bus_handle)
 {
-    return CcspBaseIf_SendSignal_rbus(bus_handle,  "systemRebootSignal");
+    return CcspBaseIf_SendsystemRebootSignal_rbus(bus_handle,  "systemRebootSignal");
 }
 
 /* This keep alive message just wants to say "hello" to dbus daemon. No one care it.*/
@@ -2916,22 +2740,41 @@ int CcspBaseIf_SendsystemKeepaliveSignal(void * bus_handle)
     return CcspBaseIf_SendSignal_rbus(bus_handle,  "systemKeepaliveSignal");
 }
 
+int CcspBaseIf_SendsystemRebootSignal_rbus(void * bus_handle, char *event_name)
+{
+    int ccsp_ret = CCSP_SUCCESS;
+    rbusError_t ret = RBUS_ERROR_SUCCESS;
+    CCSP_MESSAGE_BUS_INFO *bus_info = (CCSP_MESSAGE_BUS_INFO *)bus_handle;
+    rbusEvent_t event;
+    event.name = event_name;
+    event.type = RBUS_EVENT_GENERAL;
+    event.data = NULL;
+
+    RBUS_LOG("%s : rbusEvent_Publish object_name: %s  :: event_name : %s :: \n", __FUNCTION__, bus_info->component_id, event_name);
+    ret = rbusEvent_Publish(bus_info->rbus_handle, &event);
+    if (ret != RBUS_ERROR_SUCCESS)
+    {
+        RBUS_LOG_ERR("rbusEvent_Publish object name: %s event_name : %s returns Err: %d\n", bus_info->component_id, event_name, ret);
+        return Rbus2_to_CCSP_error_mapper(ret);
+    }
+    return ccsp_ret;
+}
+
 int CcspBaseIf_SendSignal_rbus(void * bus_handle, char *event)
 {
-    rbusCoreError_t err = RBUSCORE_SUCCESS;
     int ret = CCSP_SUCCESS;
-    rbusMessage out;
-    rbusMessage_Init(&out);
-
     CCSP_MESSAGE_BUS_INFO *bus_info = (CCSP_MESSAGE_BUS_INFO *)bus_handle;
+    rbusEvent_t rbus_event;
+    rbus_event.name = event;
+    rbus_event.type = RBUS_EVENT_GENERAL;
+    rbus_event.data = NULL;
     RBUS_LOG("%s : rbus_publishEvent object_name: %s  :: event_name : %s :: \n", __FUNCTION__, bus_info->component_id, event);
-    err = rbus_publishEvent(bus_info->component_id, event, out);
-    if (err != RBUSCORE_SUCCESS)
+    int rbus_ret = rbusEvent_Publish(bus_info->rbus_handle, &rbus_event);
+    if (rbus_ret != RBUS_ERROR_SUCCESS)
     {
-        RBUS_LOG_ERR("rbus_publishEvent object name: %s event_name : %s returns Err: %d\n", bus_info->component_id, event, err);
-        ret = CCSP_FAILURE;
+        RBUS_LOG_ERR("rbusEvent_Publish object name: %s event_name : %s returns Err: %d\n", bus_info->component_id, event, ret);
+        return Rbus2_to_CCSP_error_mapper(rbus_ret);
     }
-
     return ret;
 }
 
@@ -2973,6 +2816,44 @@ int subscribeToRbus2Event_rbus
     }
 }
 
+static void CcspBaseIf_evt_callback_handler_rbus
+(
+  rbusHandle_t handle,
+  rbusEvent_t const* event,
+  rbusEventSubscription_t* subscription)
+{
+    UNREFERENCED_PARAMETER(handle);
+    CCSP_MESSAGE_BUS_INFO *bus_info =(CCSP_MESSAGE_BUS_INFO *)subscription->userData;
+    CCSP_Base_Func_CB* func = (CCSP_Base_Func_CB* )bus_info->CcspBaseIf_func;
+    if (!strcmp(event->name, "Device.CR.SystemReady") && func->systemReadySignal)
+    {
+        bool value = rbusValue_GetBoolean(rbusObject_GetValue(event->data, "value"));
+        if(value)
+        {
+            CcspTraceInfo(("System Ready Event Received\n"));
+            func->systemReadySignal(func->systemReadySignal_data);
+        }
+        else
+        {
+            CcspTraceError(("%s %s unexpected value %d\n", __FUNCTION__, event->name, value));
+        }
+    }
+    else if (!strcmp(event->name,"diagCompleteSignal") && func->diagCompleteSignal)
+    {
+        func->diagCompleteSignal(func->diagCompleteSignal_data);
+    }
+    else if (!strcmp(event->name,"systemRebootSignal") && func->systemRebootSignal)
+    {
+        func->systemRebootSignal(func->systemRebootSignal_data);
+    }
+    else if(!strcmp(event->name,"currentSessionIDSignal") && func->currentSessionIDSignal)
+    {
+        int32_t priority = rbusValue_GetInt32(rbusObject_GetValue(event->data, "return_value"));
+        int32_t sessionID = rbusValue_GetInt32(rbusObject_GetValue(event->data, "sessionid"));
+        func->currentSessionIDSignal(priority, sessionID, func->currentSessionIDSignal_data);
+    }
+}
+
 int CcspBaseIf_Register_Event_rbus
 (
  void* bus_handle,
@@ -2983,28 +2864,26 @@ int CcspBaseIf_Register_Event_rbus
     UNREFERENCED_PARAMETER(sender);
     CcspTraceInfo(("%s : rbus_registerEvent called for event: %s\n", __FUNCTION__, event_name));
     rbusCoreError_t err = RBUSCORE_SUCCESS;
-    char * comp = NULL;
+    int rc = RBUS_ERROR_SUCCESS;
+    CCSP_MESSAGE_BUS_INFO *bus_info =(CCSP_MESSAGE_BUS_INFO *) bus_handle;
 
-    if(strcmp(event_name, "diagCompleteSignal") == 0)
-        comp = "eRT.com.cisco.spvtg.ccsp.tr069pa";
-    else if(strcmp(event_name, "systemReadySignal") == 0 || strcmp(event_name, "Device.CR.SystemReady") == 0)
+    if (strcmp(event_name, "systemReadySignal") == 0 || strcmp(event_name, "Device.CR.SystemReady") == 0)
+    {
         /*systemReadySignal now implemented by Cr using rbus 2.0 api as property Device.CR.SystemReady whose value-change event we subscribe to*/
-        return subscribeToRbus2Event_rbus(bus_handle, "Device.CR.SystemReady");
-    else if(strcmp(event_name, "systemRebootSignal") == 0)
-        comp = "eRT.com.cisco.spvtg.ccsp.rm";
-    else if(strcmp(event_name, "deviceProfileChangeSignal") == 0)
+        rc = rbusEvent_Subscribe(bus_info->rbus_handle, "Device.CR.SystemReady", CcspBaseIf_evt_callback_handler_rbus, bus_handle, 0);
+    }
+    else if ((strcmp(event_name, "systemRebootSignal") == 0) || (strcmp(event_name, "diagCompleteSignal") == 0))
+    {
+        rc = rbusEvent_Subscribe(bus_info->rbus_handle, event_name, CcspBaseIf_evt_callback_handler_rbus, bus_handle, 0);
+    }
+    else if (strcmp(event_name, "deviceProfileChangeSignal") == 0)
     {
         RBUS_LOG("%s deviceProfileChangeSignal not supported in rbus mode\n", __FUNCTION__);
         return CCSP_SUCCESS;
     }
-    else if(strcmp(event_name, "currentSessionIDSignal") == 0)
+    else if (strcmp(event_name, "currentSessionIDSignal") == 0)
     {
-        comp = "_rbus_session_mgr";
-    }
-    else if ((strcmp(event_name, "webconfigSignal") == 0) || (strcmp(event_name, "parameterValueChangeSignal") == 0) || (strcmp(event_name, "reboot") == 0) || (strcmp(event_name, "TunnelStatus")  == 0) || (strcmp(event_name, "WifiDbStatus") == 0))
-    {
-        RBUS_LOG ("RBUS_EVENT_SUBSCRIBED:: just like method for %s \n", event_name);
-        return CCSP_SUCCESS;
+        rc = rbusEvent_Subscribe(bus_info->rbus_handle, event_name, CcspBaseIf_evt_callback_handler_rbus, bus_handle, 0);
     }
     else
     {
@@ -3012,20 +2891,16 @@ int CcspBaseIf_Register_Event_rbus
         return CCSP_FAILURE;
     }
 
-    err = rbus_subscribeToEvent(comp , event_name, CcspBaseIf_evt_callback_rbus, NULL, bus_handle, NULL);
-
-    if (err != RBUSCORE_SUCCESS)
+    if ((rc != RBUS_ERROR_SUCCESS) || (err != RBUSCORE_SUCCESS))
     {
-        RBUS_LOG_ERR("subscribeToEvent returns Err: %d : Event %s\n", err, event_name);
+        RBUS_LOG_ERR("%s RBUS_EVENT_NOT_SUBSCRIBED:: Failed to subscribe %s \n", __FUNCTION__, event_name);
         return CCSP_FAILURE;
     }
 
     RBUS_LOG("%s : rbus_registerEvent success for : %s\n", __FUNCTION__, event_name);
     return CCSP_SUCCESS;
 }
-
 //PSM function
-
 #ifdef PSM_SLAP_VAR
 int PSM_Set_Record_Value
 (
@@ -3037,15 +2912,13 @@ int PSM_Set_Record_Value
 )
 {
     UNREFERENCED_PARAMETER(ulRecordType);
+    UNREFERENCED_PARAMETER(pSubSystemPrefix);
     parameterValStruct_t val[1];
     char buf[128];
-    char psmName[256];
     char*  var_string = 0;
-    CCSP_MESSAGE_BUS_INFO *bus_info = (CCSP_MESSAGE_BUS_INFO *)bus_handle;
-    char *str = NULL;
     int ret;
     errno_t rc = -1;
-
+    CCSP_MESSAGE_BUS_INFO *bus_info = (CCSP_MESSAGE_BUS_INFO *)bus_handle;
     val[0].parameterName  = (char *)pRecordName;
     val[0].parameterValue = buf;
     switch(pValue->Syntax)
@@ -3085,7 +2958,6 @@ int PSM_Set_Record_Value
         val[0].parameterValue = pValue->Variant.varString;
         val[0].type = ccsp_string;
         break;
-
     case SLAP_VAR_SYNTAX_TYPE_ucharArray:
     {
         SLAP_UCHAR_ARRAY* var_uchar_array = pValue->Variant.varUcharArray;
@@ -3106,7 +2978,6 @@ int PSM_Set_Record_Value
                 ERR_CHK(rc);
             }
         }
-
         val[0].parameterValue = var_string;
         break;
     }
@@ -3114,47 +2985,10 @@ int PSM_Set_Record_Value
         return CCSP_CR_ERR_INVALID_PARAM;
     }
 
-    if ( pSubSystemPrefix && pSubSystemPrefix[0] != 0 )
-    {
-        rc = sprintf_s(psmName, sizeof(psmName), "%s%s", pSubSystemPrefix, CCSP_DBUS_PSM);
-        if(rc < EOK)
-        {
-            ERR_CHK(rc);
-        }
-    }
-    else
-    {
-        rc = strcpy_s(psmName, sizeof(psmName), CCSP_DBUS_PSM);
-        ERR_CHK(rc);
-    }
-
-    rbusProperty_t prop = NULL;
-    rbusValue_t value = NULL;
-    rbusObject_t inParams = NULL,outParams = NULL;
-    rbusValue_Init(&value);
-    rbusValueType_t type = rbus_GetDataType(val[0].type);
-    rbusObject_Init(&inParams, NULL);
-    rbusValue_SetFromString(value, type, val[0].parameterValue);
-    rbusProperty_Init(&prop, val[0].parameterName, value);
-    rbusObject_SetProperty(inParams,prop);
-    rbusValue_Release(value);
-    rbusProperty_Release(prop);
-    int rbus_ret = rbusMethod_Invoke(bus_info->rbus_handle, "SetPSMRecordValue()", inParams, &outParams);
-    if(inParams) {
-        rbusObject_Release(inParams);
-    }
-    if (RBUS_ERROR_SUCCESS != rbus_ret) {
-        ret = Rbus2_to_CCSP_error_mapper(rbus_ret);
-    }
-    else
-        ret = CCSP_SUCCESS;
-    if (outParams)
-        rbusObject_Release(outParams);
+    ret = PSM_Set_Record_Value_rbus(bus_handle, 1, val);
 
     if(var_string)
         bus_info->freefunc(var_string);
-    if(str)
-       bus_info->freefunc(str);
     return ret;
 }
 
@@ -3167,117 +3001,20 @@ int PSM_Get_Record_Value
     PSLAP_VARIABLE              pValue
 )
 {
-    char psmName[256];
+    UNREFERENCED_PARAMETER(pSubSystemPrefix);
+    char* parameterNames[1];
     int size = 0;
     parameterValStruct_t **val = 0;
-    errno_t rc = -1;
     int ret = -1;
-    int i = 0;
-    char* pTmp = NULL;
     CCSP_MESSAGE_BUS_INFO *bus_info = (CCSP_MESSAGE_BUS_INFO *)bus_handle;
-
-    if ( pSubSystemPrefix && pSubSystemPrefix[0] != 0 )
-    {
-        rc = sprintf_s(psmName, sizeof(psmName), "%s%s", pSubSystemPrefix, CCSP_DBUS_PSM);
-        if(rc < EOK)
-        {
-            ERR_CHK(rc);
-        }
-    }
-    else
-    {
-        rc = strcpy_s(psmName, sizeof(psmName), CCSP_DBUS_PSM);
-        ERR_CHK(rc);
-    }
-
-    rbusValue_t value = NULL;
-    rbusProperty_t prop = NULL;
-    rbusObject_t inParams = NULL, outParams = NULL;
-
-    rbusObject_Init(&inParams, NULL);
-    rbusValue_Init(&value);
-    rbusProperty_Init(&prop, (char *)pRecordName, value);
-    rbusObject_SetProperty(inParams,prop);
-    rbusValue_Release(value);
-    rbusProperty_Release(prop);
-
-    int rbus_ret = rbusMethod_Invoke(bus_info->rbus_handle,"GetPSMRecordValue()", inParams, &outParams);
-    if(inParams) {
-        rbusObject_Release(inParams);
-    }
-    if (RBUS_ERROR_SUCCESS == rbus_ret)
-    {
-        ret = CCSP_SUCCESS;
-        prop = rbusObject_GetProperties(outParams);
-        while(prop)
-        {
-            size++;
-            prop = rbusProperty_GetNext(prop);
-        }
-
-        if(size)
-        {
-            val = bus_info->mallocfunc(size*sizeof(parameterValStruct_t *));
-            memset(val, 0, size*sizeof(parameterValStruct_t *));
-            rbusProperty_t next = rbusObject_GetProperties(outParams);
-            for (i = 0; i < size; i++)
-            {
-                val[i] = bus_info->mallocfunc(sizeof(parameterValStruct_t));
-                memset(val[i], 0, sizeof(parameterValStruct_t));
-                /*Get Name */
-                val[i]->parameterName = bus_info->mallocfunc(strlen(rbusProperty_GetName(next))+1);
-                strcpy_s(val[i]->parameterName, (strlen(rbusProperty_GetName(next))+1), rbusProperty_GetName(next));
-
-                rbusValue_t value = rbusProperty_GetValue(next);
-
-                /*Get Type*/
-                rbusValueType_t rbus_type = rbusValue_GetType(value);
-                rbus_type_to_ccsp_type(rbus_type, &val[i]->type);
-
-                /*Get Value*/
-                if (RBUS_BOOLEAN == rbus_type)
-                {
-                    int n = snprintf(pTmp, 0, "false") + 1;
-                    val[i]->parameterValue = bus_info->mallocfunc(n);
-                    snprintf(val[i]->parameterValue, (unsigned int)n, "%s", rbusValue_GetBoolean(value) ? "true" : "false");
-                }
-                else
-                {
-                    char* sValue = rbusValue_ToString(value, NULL, 0);
-                    if (sValue)
-                    {
-                        val[i]->parameterValue = bus_info->mallocfunc(strlen(sValue)+1);
-                        /*
-                         * LIMITATION
-                         * Below strcpy_s() api reverting to strcpy() api,
-                         * Because, safec has the limitation of copying only 4k ( RSIZE_MAX ) to destination pointer
-                         * And here, we have source pointer size more than 4k, i.e simetimes 190k also . So it won't copy to destination.
-                         */
-                        strcpy(val[i]->parameterValue, sValue);
-                        bus_info->freefunc(sValue);
-                    }
-                }
-
-                next = rbusProperty_GetNext(next);
-            }
-        }
-    }
-    else
-    {
-        ret = Rbus2_to_CCSP_error_mapper(rbus_ret);
-    }
-    if(outParams)
-        rbusObject_Release(outParams);
-
+    parameterNames[0] = (char *)pRecordName;
+    ret = PSM_Get_Record_Value_rbus(bus_handle, parameterNames, 1, &size, &val);
     if(ret != CCSP_SUCCESS )
         return ret;
-
     if(size < 1)
         return CCSP_CR_ERR_INVALID_PARAM;
-
     if(ulRecordType)
        *ulRecordType = val[0]->type;
-
     /* ccsp data type is always defined the same as SYS_REP_RECORD_TYPE__? */
     switch(val[0]->type)
     {
@@ -3293,7 +3030,6 @@ int PSM_Get_Record_Value
         break;
     case ccsp_boolean:
         pValue->Syntax = SLAP_VAR_SYNTAX_bool ;
-
         if(!strcmp(val[0]->parameterValue,PSM_FALSE) )
         {
             pValue->Variant.varBool = SLAP_FALSE;
@@ -3321,7 +3057,7 @@ int PSM_Get_Record_Value
         strcpy(pValue->Variant.varString, val[0]->parameterValue);
         break;
     case ccsp_byte:
-//	    case PSM_RECORD_TYPE_REFER:
+//  case PSM_RECORD_TYPE_REFER:
     {
         SLAP_UCHAR_ARRAY*              var_ucharArray = (SLAP_UCHAR_ARRAY*         )NULL;
         int                            ulUcharCount   = strlen(val[0]->parameterValue) / 2;
@@ -3329,14 +3065,11 @@ int PSM_Get_Record_Value
         int                            i              = 0;
         char                           temp_char[3];
         char *var_uchar_array = val[0]->parameterValue;
-
         pValue->Syntax = SLAP_VAR_SYNTAX_TYPE_ucharArray ;
         var_ucharArray = (SLAP_UCHAR_ARRAY*)bus_info->mallocfunc(sizeof(SLAP_UCHAR_ARRAY) + ulUcharCount);
-
         var_ucharArray->Size     = sizeof(SLAP_UCHAR_ARRAY) + ulUcharCount;
         var_ucharArray->VarCount = ulUcharCount;
         var_ucharArray->Syntax   = SLAP_VAR_SYNTAX_ucharArray;
-
         for ( i = 0; i < ulUcharCount; i++ )
         {
             temp_char[0] = *var_uchar_array;
@@ -3344,14 +3077,12 @@ int PSM_Get_Record_Value
             temp_char[1] = *var_uchar_array;
             var_uchar_array++;
             temp_char[2] = 0;
-
             sscanf
             (
                 temp_char,
                 "%02X",
                 &ulTmpValue
             );
-
             var_ucharArray->Array.arrayUchar[i] = (UCHAR)ulTmpValue;
         }
         if ( pValue->Variant.varUcharArray )
@@ -3367,7 +3098,6 @@ int PSM_Get_Record_Value
     free_parameterValStruct_t(bus_handle , size, val);
     return ret;
 }
-
 #endif
 
 int PSM_Set_Record_Value2
@@ -3379,13 +3109,8 @@ int PSM_Set_Record_Value2
     char const * const          pVal
 )
 {
+    UNREFERENCED_PARAMETER(pSubSystemPrefix);
     parameterValStruct_t val[1];
-    CCSP_MESSAGE_BUS_INFO *bus_info = (CCSP_MESSAGE_BUS_INFO *)bus_handle;
-    char psmName[256];
-    int ret;
-    errno_t rc = -1;
-    val[0].parameterName  = (char *)pRecordName;
-    val[0].type = ulRecordType;
     if(ulRecordType == ccsp_boolean)
     {
         if(strcmp(pVal,PSM_FALSE) && strcmp(pVal, PSM_TRUE))
@@ -3393,46 +3118,10 @@ int PSM_Set_Record_Value2
             return CCSP_CR_ERR_INVALID_PARAM;
         }
     }
-    if ( pSubSystemPrefix && pSubSystemPrefix[0] != 0 )
-    {
-        rc = sprintf_s(psmName, sizeof(psmName), "%s%s", pSubSystemPrefix, CCSP_DBUS_PSM);
-        if(rc < EOK)
-        {
-            ERR_CHK(rc);
-        }
-    }
-    else
-    {
-        rc = strcpy_s(psmName, sizeof(psmName), CCSP_DBUS_PSM);
-        ERR_CHK(rc);
-    }
+    val[0].parameterName  = (char *)pRecordName;
+    val[0].type = ulRecordType;
     val[0].parameterValue = (char *)pVal;
-
-    rbusProperty_t prop = NULL;
-    rbusValue_t value = NULL;
-    rbusObject_t inParams = NULL, outParams = NULL;
-    rbusValue_Init(&value);
-    rbusObject_Init(&inParams, NULL);
-    rbusValueType_t type = rbus_GetDataType(val[0].type);
-    rbusObject_Init(&inParams, NULL);
-    rbusValue_SetFromString(value, type, val[0].parameterValue);
-    rbusProperty_Init(&prop, val[0].parameterName, value);
-    rbusObject_SetProperty(inParams, prop);
-    rbusValue_Release(value);
-    rbusProperty_Release(prop);
-    int rbus_ret = rbusMethod_Invoke(bus_info->rbus_handle, "SetPSMRecordValue()", inParams, &outParams);
-    if(inParams) {
-        rbusObject_Release(inParams);
-    }
-    if (RBUS_ERROR_SUCCESS != rbus_ret) {
-        ret = Rbus2_to_CCSP_error_mapper(rbus_ret);
-    }
-    else
-        ret = CCSP_SUCCESS;
-    if (outParams)
-        rbusObject_Release(outParams);
-
-    return ret;
+    return PSM_Set_Record_Value_rbus(bus_handle, 1, val);
 }
 
 int PSM_Get_Record_Value2
@@ -3440,67 +3129,38 @@ int PSM_Get_Record_Value2
     void*                       bus_handle,
     char const * const          pSubSystemPrefix,
     char const * const          pRecordName,
-    unsigned int *               ulRecordType,
+    unsigned int *              ulRecordType,
     char**                      pValue
 )
 {
-    CCSP_MESSAGE_BUS_INFO *bus_info = (CCSP_MESSAGE_BUS_INFO *)bus_handle;
     int ret = 0;
-    errno_t rc = -1;
-    char*  var_string = 0;
-    SLAP_VARIABLE SlapValue = {0};
+    UNREFERENCED_PARAMETER(pSubSystemPrefix);
     *pValue = NULL;
     int n = 0;
+    int size;
     char* pTmp = NULL;
-    unsigned int RecordType = 0;
-    SlapInitVariable(&SlapValue);
-    ret = PSM_Get_Record_Value(bus_handle, pSubSystemPrefix, pRecordName, &RecordType, &SlapValue);
-
+    char* parameterNames[1];
+    parameterValStruct_t** val = 0;
+    CCSP_MESSAGE_BUS_INFO *bus_info = (CCSP_MESSAGE_BUS_INFO *)bus_handle;
+    parameterNames[0] = (char*)pRecordName;
+    ret = PSM_Get_Record_Value_rbus(bus_handle, parameterNames, 1, &size, &val);
     if(ret == CCSP_SUCCESS)
-    {   
-        if (ulRecordType) *ulRecordType = RecordType;
-        switch(SlapValue.Syntax)
+    {
+        if (ulRecordType)
+            *ulRecordType = val[0]->type;
+        if (val[0]->type == ccsp_boolean)
         {
-        case SLAP_VAR_SYNTAX_int:
-            n = snprintf(pTmp, 0, "%d", SlapValue.Variant.varInt) + 1;
-            *pValue = bus_info->mallocfunc(n);
-            snprintf(*pValue, (unsigned int)n, "%d", SlapValue.Variant.varInt);
-            break;
-        case SLAP_VAR_SYNTAX_uint32:
-            n = snprintf(pTmp, 0, "%u", (unsigned int)SlapValue.Variant.varUint32) + 1;
-            *pValue = bus_info->mallocfunc(n);
-            snprintf(*pValue, (unsigned int)n, "%u", (unsigned int)SlapValue.Variant.varUint32);
-            break;
-        case SLAP_VAR_SYNTAX_bool:
             n = snprintf(pTmp, 0, "FALSE") + 1;
             *pValue = bus_info->mallocfunc(n);
-            snprintf(*pValue, (unsigned int)n, "%s", SlapValue.Variant.varBool ? "TRUE" : "FALSE");
-            break;
-        case SLAP_VAR_SYNTAX_string:
-            *pValue = bus_info->mallocfunc(strlen(SlapValue.Variant.varString)+1);
-            strcpy(*pValue,  SlapValue.Variant.varString);
-            break;
-        case SLAP_VAR_SYNTAX_TYPE_ucharArray:
-            {
-                SLAP_UCHAR_ARRAY* var_uchar_array = SlapValue.Variant.varUcharArray;
-                var_string   = bus_info->mallocfunc(var_uchar_array->VarCount * 2 + 1);
-                unsigned int i;
-                for ( i = 0; i < var_uchar_array->VarCount; i++ )
-                {
-                    rc = sprintf_s(&var_string[i * 2], (var_uchar_array->VarCount * 2 + 1), "%02X", var_uchar_array->Array.arrayUchar[i]);
-                    if(rc < EOK)
-                    {
-                        ERR_CHK(rc);
-                    }
-                }
-                *pValue = var_string;
-                break;
-            }
-        default:
-                return CCSP_CR_ERR_INVALID_PARAM;
+            snprintf(*pValue, (unsigned int)n, "%s", (strcasecmp(val[0]->parameterValue, "true") == 0)  ? "TRUE" : "FALSE");
+        }
+        else
+        {
+            *pValue = bus_info->mallocfunc(strlen(val[0]->parameterValue)+1);
+            strcpy(*pValue, val[0]->parameterValue);
         }
     }
-    SlapCleanVariable(&SlapValue);
+    free_parameterValStruct_t(bus_handle , size, val);
     return ret;
 }
 
@@ -3769,18 +3429,19 @@ int CcspBaseIf_UnRegister_Event_rbus(
     const char* sender,
     const char* event_name)
 {
-    UNREFERENCED_PARAMETER(bus_handle);
+    UNREFERENCED_PARAMETER(sender);
     /* Ref the CcspBaseIf_Register_Event_rbus() for webconfigSignal event */
     if ((strcmp(event_name, "webconfigSignal") == 0) || (strcmp(event_name, "reboot") == 0) || (strcmp(event_name, "TunnelStatus") == 0)  || (strcmp(event_name, "WifiDbStatus") == 0))
     {
         RBUS_LOG ("RBUS_EVENT_UNSUBSCRIBED:: %s signal is handled as method and nothing to unsubscribe.\n", event_name);
         return CCSP_SUCCESS;
     }
-
-    if(RBUSCORE_SUCCESS != rbus_unsubscribeFromEvent(sender, event_name, NULL, false))
+    CCSP_MESSAGE_BUS_INFO *bus_info = (CCSP_MESSAGE_BUS_INFO *)bus_handle;
+    int rbus_ret = rbusEvent_Unsubscribe(bus_info->rbus_handle, event_name);
+    if (rbus_ret != RBUS_ERROR_SUCCESS)
     {
-        RBUS_LOG_ERR("unsubscribeFromEvent::CcspBaseIf_UnRegister_Event returns error for sender %s for event_name %s \n", sender, event_name);
-        return CCSP_FAILURE;
+       RBUS_LOG_ERR("unsubscribeFromEvent::CcspBaseIf_UnRegister_Event returns error for event_name %s \n", event_name);
+       return CCSP_FAILURE;
     }
     return CCSP_SUCCESS;
 }
