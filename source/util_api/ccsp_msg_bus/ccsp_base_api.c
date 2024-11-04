@@ -588,6 +588,7 @@ int CcspBaseIf_getParameterValues_rbus(
     int i = 0;
     int rbus_ret = 0;
     int size = 0;
+    size_t len;
     CCSP_MESSAGE_BUS_INFO *bus_info = (CCSP_MESSAGE_BUS_INFO *)bus_handle;
     rbusProperty_t outputVals = NULL;
     /* There is a case which we have seen in RDKB-29328, where set is called with Size as 0.
@@ -641,33 +642,29 @@ int CcspBaseIf_getParameterValues_rbus(
                     val[i] = bus_info->mallocfunc(sizeof(parameterValStruct_t));
                     memset(val[i], 0, sizeof(parameterValStruct_t));
                     /*Get Name */
-                    val[i]->parameterName = bus_info->mallocfunc(strlen(rbusProperty_GetName(next))+1);
-                    strcpy_s(val[i]->parameterName, (strlen(rbusProperty_GetName(next))+1), rbusProperty_GetName(next));
+                    len = strlen(rbusProperty_GetName(next));
+                    val[i]->parameterName = bus_info->mallocfunc(len + 1);
+                    memcpy(val[i]->parameterName, rbusProperty_GetName(next), len + 1);
                     rbusValue_t value = rbusProperty_GetValue(next);
                     /*Get Type*/
                     rbusValueType_t rbus_type = rbusValue_GetType(value);
                     rbus_type_to_ccsp_type(rbus_type, &val[i]->type);
-                    /*Get Value*/
+                    /*Get Value - note that string may be upto 190k */
                     if (RBUS_BOOLEAN == rbus_type)
                     {
-                        char *pTmp = NULL;
-                        int n = snprintf(pTmp, 0, "false") + 1;
-                        val[i]->parameterValue = bus_info->mallocfunc(n);
-                        snprintf(val[i]->parameterValue, (unsigned int)n, "%s", rbusValue_GetBoolean(value) ? "true" : "false");
+                        char *sValue = rbusValue_GetBoolean(value) ? "true" : "false";
+                        len = strlen(sValue);
+                        val[i]->parameterValue = bus_info->mallocfunc(len + 1);
+                        memcpy(val[i]->parameterValue, sValue, len + 1);
                     }
                     else
                     {
                         char* sValue = rbusValue_ToString(value, NULL, 0);
                         if (sValue)
                         {
-                            val[i]->parameterValue = bus_info->mallocfunc(strlen(sValue)+1);
-                            /*
-                             * LIMITATION
-                             * Below strcpy_s() api reverting to strcpy() api,
-                             * Because, safec has the limitation of copying only 4k ( RSIZE_MAX ) to destination pointer
-                             * And here, we have source pointer size more than 4k, i.e simetimes 190k also . So it won't copy to destination.
-                             */
-                            strcpy(val[i]->parameterValue, sValue);
+                            len = strlen(sValue);
+                            val[i]->parameterValue = bus_info->mallocfunc(len + 1);
+                            memcpy(val[i]->parameterValue, sValue, len + 1);
                             bus_info->freefunc(sValue);
                         }
                     }
