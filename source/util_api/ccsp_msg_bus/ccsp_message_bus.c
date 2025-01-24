@@ -928,6 +928,9 @@ ccsp_rbus_logHandler
     return;
 }
 
+#define  CcspBaseIf_timeout_rbus  (CcspBaseIf_timeout_seconds * 1000) // in milliseconds
+#define  CcspBaseIf_timeout_getval_rbus  (CcspBaseIf_timeout_getval_seconds * 1000) // in milliseconds
+
 int 
 CCSP_Message_Bus_Init
 (
@@ -1034,6 +1037,13 @@ CCSP_Message_Bus_Init
             else
             {
                 bus_info->rbus_handle = handle;
+                /* Configure timeout values*/
+                rbusTimeoutValues_t timeoutValues = {0};
+                timeoutValues.setTimeout = CcspBaseIf_timeout_rbus;
+                timeoutValues.setMultiTimeout = CcspBaseIf_timeout_rbus;
+                timeoutValues.getTimeout = CcspBaseIf_timeout_getval_rbus;
+                timeoutValues.getMultiTimeout = CcspBaseIf_timeout_getval_rbus;
+                rbusHandle_ConfigTimeoutValues(bus_info->rbus_handle, timeoutValues);
                 if((err = rbus_registerObj(component_id, (rbus_callback_t) bus_info->rbus_callback, bus_info)) != RBUSCORE_SUCCESS)
                 {
                     CcspTraceError(("<%s>: rbus_registerObj fails for %s\n", __FUNCTION__, component_id));
@@ -1062,7 +1072,7 @@ CCSP_Message_Bus_Init
                             RBUS_LOG_ERR("%s : rbus_regDataElements returns Err: %d for systemRebootSignal", __FUNCTION__, rc);
                     }
 
-                    if (strcmp(component_id, "ccsp.busclient") != 0)
+                    if ((strcmp(component_id, "ccsp.busclient") != 0) && (strcmp(component_id, "ccsp.phpextension") != 0))
                     {
                         char get_attributes_method_name[RBUS_MAX_NAME_LENGTH] = {0};
                         char set_attributes_method_name[RBUS_MAX_NAME_LENGTH] = {0};
@@ -2125,7 +2135,7 @@ static int thread_path_message_func_rbus(const char * destination, const char * 
             rbusMessage_GetInt32(request, &sessionId);
             rbusMessage_GetString(request, &methodName);
             rbusMessage_GetInt32(request, &hasInParam);
-            if(strstr(methodName, ".GetHealth()"))
+            if(strstr(methodName, ".GetHealth()")  && func->getHealth)
             {
                 int32_t result = 0;
                 result = func->getHealth();
@@ -2137,7 +2147,7 @@ static int thread_path_message_func_rbus(const char * destination, const char * 
                 rbusObject_Release(outParams);
                 CcspTraceDebug(("exiting METHOD_GETHEALTH with result %d\n", result));
             }
-            else if (hasInParam && strstr(methodName, ".SetAttributes()"))
+            else if (hasInParam && strstr(methodName, ".SetAttributes()") && func->setParameterAttributes)
             {
                 rbusObject_initFromMessage(&inParams, request);
                 parameterAttributeStruct_t * parameterAttribute = 0;
@@ -2183,7 +2193,7 @@ static int thread_path_message_func_rbus(const char * destination, const char * 
                 }
                 return DBUS_HANDLER_RESULT_HANDLED;
             }
-            else if (hasInParam && strstr(methodName, ".GetAttributes()"))
+            else if (hasInParam && strstr(methodName, ".GetAttributes()") && func->getParameterAttributes)
             {
                 rbusObject_initFromMessage(&inParams, request);
                 char **parameterNames = 0;

@@ -456,6 +456,7 @@ int CcspBaseIf_setParameterValues_rbus(
     UNREFERENCED_PARAMETER(dbus_path);
     int i = 0;
     int ret = CCSP_SUCCESS;
+    rbusError_t rbus_ret = RBUS_ERROR_SUCCESS;
     CCSP_MESSAGE_BUS_INFO *bus_info = (CCSP_MESSAGE_BUS_INFO *)bus_handle;
     if (*invalidParameterName)
     {
@@ -477,49 +478,49 @@ int CcspBaseIf_setParameterValues_rbus(
     {
         ret = PSM_Set_Record_Value_rbus(bus_handle, size, val);
     }
-    else if ((1 == size) && (!_is_wildcard_query(val[0].parameterName)))
+    else
     {
-        rbusValue_t setVal;
-        rbusValueType_t type = rbus_GetDataType(val[0].type);
-        rbusValue_Init(&setVal);
-        rbusValue_SetFromString(setVal, type, val[0].parameterValue);
-        rbusSetOptions_t opts = {commit, sessionId};
-        int rc = rbus_set(bus_info->rbus_handle, val[0].parameterName, setVal, &opts);
-        rbusValue_Release(setVal);
-        if (rc != RBUS_ERROR_SUCCESS)
-            ret = Rbus2_to_CCSP_error_mapper(rc);
-        else
-            ret = CCSP_SUCCESS;
-    } 
-    else 
-    {
-        rbusProperty_t properties = NULL;
-        for(i = 0; i < size; i++)
+        if ((1 == size) && (!_is_wildcard_query(val[0].parameterName)))
         {
             rbusValue_t setVal;
-            rbusValueType_t type = rbus_GetDataType(val[i].type);
+            rbusValueType_t type = rbus_GetDataType(val[0].type);
             rbusValue_Init(&setVal);
-            rbusValue_SetFromString(setVal, type, val[i].parameterValue);
-            rbusProperty_t next;
-            rbusProperty_Init(&next, val[i].parameterName, setVal);
+            rbusValue_SetFromString(setVal, type, val[0].parameterValue);
+            rbusSetOptions_t opts = {commit, sessionId};
+            rbus_ret = rbus_set(bus_info->rbus_handle, val[0].parameterName, setVal, &opts);
             rbusValue_Release(setVal);
-            if (properties  == NULL)
-            {
-                properties = next;
-            }
-            else
-            {
-                rbusProperty_Append(properties, next);
-                rbusProperty_Release(next);
-            }
         }
-        rbusError_t rbus_rc = RBUS_ERROR_SUCCESS;
-        rbusSetOptions_t opts = {commit, sessionId};
-        rbus_rc = rbus_setMulti(bus_info->rbus_handle, size, properties, &opts);
-        if (rbus_rc != RBUS_ERROR_SUCCESS)
-            ret = Rbus2_to_CCSP_error_mapper(rbus_rc);
         else
+        {
+            rbusProperty_t properties = NULL;
+            for(i = 0; i < size; i++)
+            {
+                rbusValue_t setVal;
+                rbusValueType_t type = rbus_GetDataType(val[i].type);
+                rbusValue_Init(&setVal);
+                rbusValue_SetFromString(setVal, type, val[i].parameterValue);
+                rbusProperty_t next;
+                rbusProperty_Init(&next, val[i].parameterName, setVal);
+                rbusValue_Release(setVal);
+                if (properties  == NULL)
+                {
+                    properties = next;
+                }
+                else
+                {
+                    rbusProperty_Append(properties, next);
+                    rbusProperty_Release(next);
+                }
+            }
+            rbusSetOptions_t opts = {commit, sessionId};
+            rbus_ret = rbus_setMulti(bus_info->rbus_handle, size, properties, &opts);
+        }
+        if (rbus_ret == RBUS_ERROR_SUCCESS)
+        {
             ret = CCSP_SUCCESS;
+        }
+        else
+            ret = Rbus2_to_CCSP_error_mapper(rbus_ret);
     }
     return ret;
 }
@@ -1582,14 +1583,8 @@ int CcspBaseIf_discComponentSupportingNamespace_rbus (
     if(RBUS_ERROR_SUCCESS == rbus_rc)
     {
         *size = componentCnt;
-        if(componentCnt > 0)
+        if((componentCnt > 0) && (*pComponentNames != NULL))
         {
-            if( *pComponentNames == NULL)
-            {
-                RBUS_LOG_ERR("Couldnt find the matching component returning Failure");
-                ret = CCSP_CR_ERR_UNSUPPORTED_NAMESPACE;
-                goto EXIT;
-            }
             val = bus_info->mallocfunc(componentCnt * sizeof(componentStruct_t *));
             memset(val, 0, componentCnt*sizeof(componentStruct_t *));
             for(i = 0; i < componentCnt; i++)
@@ -1605,16 +1600,20 @@ int CcspBaseIf_discComponentSupportingNamespace_rbus (
                 val[i]->remoteCR_name = NULL;
                 val[i]->remoteCR_dbus_path = NULL;
             }
+            *components = val;
+            /* Free the memory */
+            for(i = 0; i < componentCnt; i++)
+            {
+                if (pComponentNames[i] != NULL)
+                    free(pComponentNames[i]);
+            }
+            ret  = CCSP_SUCCESS;
         }
         else
         {
             RBUS_LOG("%s Namespace: %s is not supported\n", __FUNCTION__, name_space);
             ret = CCSP_CR_ERR_UNSUPPORTED_NAMESPACE;
-            goto EXIT;
         }
-
-        *components = val;
-        ret  = CCSP_SUCCESS;
     }
     else
     {
@@ -1622,16 +1621,9 @@ int CcspBaseIf_discComponentSupportingNamespace_rbus (
         ret = CCSP_FAILURE;
     }
 
-EXIT:
-     /* Free the memory */
-    for(i = 0; i < componentCnt; i++)
-    {
-        if (pComponentNames[i] != NULL)
-            free(pComponentNames[i]);
-    }
+     if (pComponentNames != NULL)
+         free(pComponentNames);
 
-    if(pComponentNames != NULL)
-        free(pComponentNames);
     return ret;
 }
 
@@ -2188,7 +2180,7 @@ int CcspBaseIf_getHealth_rbus(
     {
         rbusObject_GetPropertyInt32(outParams, "status", &status);
         *health = (int)status;
-        CcspTraceError(("%s: %s status =%d\n", __FUNCTION__, methodName, status));
+        CcspTraceDebug(("%s: %s status =%d\n", __FUNCTION__, methodName, status));
     }
     else
     {
@@ -2221,7 +2213,7 @@ BOOLEAN waitConditionReady(void* hMBusHandle, const char* dst_component_id, char
     int times = 0;
     int ret   = 0;
     int health = 0;
-    printf("%s start to check %s status\n", src_component_id, dst_component_id);
+
     CcspTraceInfo(("%s start to check %s status\n", src_component_id, dst_component_id));
     while(times++ < MAX_WAIT_TIME)
     {
@@ -2230,17 +2222,14 @@ BOOLEAN waitConditionReady(void* hMBusHandle, const char* dst_component_id, char
         if(health != CCSP_COMMON_COMPONENT_HEALTH_Green || CCSP_SUCCESS != ret)//CCSP_COMMON_COMPONENT_HEALTH_Green
         {
             CCSP_Msg_SleepInMilliSeconds(TIME_INTERVAL);
-            printf("%s try to check %s health for %d times, health is %d\n", src_component_id, dst_component_id, times, health);
             CcspTraceInfo(("%s try to check %s health for %d times, health is %d\n", src_component_id, dst_component_id, times, health));
         }
         else
         {
-            printf("%s is ready, %s continue\n",dst_component_id, src_component_id);
             CcspTraceInfo(("%s is ready, %s continue\n",dst_component_id, src_component_id));
             return true;
         }
     }
-    printf("Time is out! %s is not ready, health status is %d, but %s continue\n", dst_component_id, health, src_component_id);
     CcspTraceError(("Time is out! %s is not ready, health status is %d, but %s continue\n", dst_component_id, health, src_component_id));
     return false;
 }
@@ -2676,8 +2665,6 @@ int CcspBaseIf_SendSignal_WithData_rbus(
     char* eventData
 )
 {
-    CcspTraceInfo(("%s --in %s %s\n", __FUNCTION__, eventName, eventData));
-
     rbusEvent_t event;
     rbusObject_t data;
     rbusValue_t value;
@@ -2693,11 +2680,10 @@ int CcspBaseIf_SendSignal_WithData_rbus(
     event.type = RBUS_EVENT_GENERAL;
     ret = rbusEvent_Publish(bus_handle, &event);
     if(ret != RBUS_ERROR_SUCCESS) {
-        CcspTraceInfo(("provider: rbusEvent_Publish Event1 failed: %d\n", ret));
+        CcspTraceInfo(("provider: rbusEvent_Publish Event failed: %d\n", ret));
     }
 
     rbusValue_Release(value);
-    CcspTraceInfo(("%s --out\n", __FUNCTION__));
     return Rbus2_to_CCSP_error_mapper(ret);
 }
 
@@ -2711,7 +2697,7 @@ int CcspBaseIf_SendSignal_WithData(
 {
     UNREFERENCED_PARAMETER(bus_handle);
     UNREFERENCED_PARAMETER(data);
-    CcspTraceInfo(("Entering %s, event is %s\n", __FUNCTION__, event));
+    UNREFERENCED_PARAMETER(event);
     RBUS_LOG_ERR("%s unsupported function in rbus is called, please check\n", __FUNCTION__);
     return CCSP_FAILURE;
 }
@@ -2859,7 +2845,7 @@ int CcspBaseIf_Register_Event_rbus
  )
 {
     UNREFERENCED_PARAMETER(sender);
-    CcspTraceInfo(("%s : rbus_registerEvent called for event: %s\n", __FUNCTION__, event_name));
+    CcspTraceDebug(("%s : rbus_registerEvent called for event: %s\n", __FUNCTION__, event_name));
     rbusCoreError_t err = RBUSCORE_SUCCESS;
     int rc = RBUS_ERROR_SUCCESS;
     CCSP_MESSAGE_BUS_INFO *bus_info =(CCSP_MESSAGE_BUS_INFO *) bus_handle;
@@ -3634,6 +3620,10 @@ int Rbus2_to_CCSP_error_mapper (int Rbus_error_code)
         case  RBUS_ERROR_ASYNC_RESPONSE                     : CCSP_error_code = CCSP_Message_Bus_ERROR; break;
         case  RBUS_ERROR_INVALID_METHOD                     : CCSP_error_code = CCSP_ERR_METHOD_NOT_SUPPORTED; break;
         case  RBUS_ERROR_NOSUBSCRIBERS                      : CCSP_error_code = CCSP_Message_Bus_ERROR; break;
+        case  RBUS_ERROR_NOT_WRITABLE                       : CCSP_error_code = CCSP_ERR_NOT_WRITABLE; break;
+        case  RBUS_ERROR_INVALID_NAMESPACE                  : CCSP_error_code = CCSP_ERR_INVALID_PARAMETER_NAME; break;
+        case  RBUS_ERROR_INVALID_PARAMETER_TYPE             : CCSP_error_code = CCSP_ERR_INVALID_PARAMETER_TYPE; break;
+        case  RBUS_ERROR_INVALID_PARAMETER_VALUE            : CCSP_error_code = CCSP_ERR_INVALID_PARAMETER_VALUE; break;
     }
     return CCSP_error_code;
 }
