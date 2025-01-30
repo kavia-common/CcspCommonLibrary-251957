@@ -1061,21 +1061,25 @@ CCSP_Message_Bus_Init
                         if(rc != RBUS_ERROR_SUCCESS)
                             RBUS_LOG_ERR("%s : rbus_regDataElements returns Err: %d for systemRebootSignal", __FUNCTION__, rc);
                     }
-                    char get_attributes_method_name[RBUS_MAX_NAME_LENGTH] = {0};
-                    char set_attributes_method_name[RBUS_MAX_NAME_LENGTH] = {0};
-                    char get_health_method_name[RBUS_MAX_NAME_LENGTH] = {0};
-                    snprintf(get_attributes_method_name, RBUS_MAX_NAME_LENGTH, "%s.%s", component_id, "GetAttributes()" );
-                    snprintf(set_attributes_method_name, RBUS_MAX_NAME_LENGTH, "%s.%s", component_id, "SetAttributes()" );
-                    snprintf(get_health_method_name, RBUS_MAX_NAME_LENGTH, "%s.%s", component_id, "GetHealth()" );
-                    rbusDataElement_t dataElements[3] = {
-                           {get_attributes_method_name, RBUS_ELEMENT_TYPE_METHOD, {NULL, NULL, NULL, NULL, NULL, NULL}},
-                           {set_attributes_method_name, RBUS_ELEMENT_TYPE_METHOD, {NULL, NULL, NULL, NULL, NULL, NULL}},
-                           {get_health_method_name, RBUS_ELEMENT_TYPE_METHOD, {NULL, NULL, NULL, NULL, NULL, NULL}}                   
-                    };
-                    rc = rbus_regDataElements(handle, 3, dataElements);
-                    if(rc != RBUS_ERROR_SUCCESS)
+
+                    if (strcmp(component_id, "ccsp.busclient") != 0)
                     {
-                       CcspTraceWarning(("%s: rbus_regDataElements failed: %d for getAttributes\n", component_id,rc));
+                        char get_attributes_method_name[RBUS_MAX_NAME_LENGTH] = {0};
+                        char set_attributes_method_name[RBUS_MAX_NAME_LENGTH] = {0};
+                        char get_health_method_name[RBUS_MAX_NAME_LENGTH] = {0};
+                        snprintf(get_attributes_method_name, RBUS_MAX_NAME_LENGTH, "%s.%s", component_id, "GetAttributes()" );
+                        snprintf(set_attributes_method_name, RBUS_MAX_NAME_LENGTH, "%s.%s", component_id, "SetAttributes()" );
+                        snprintf(get_health_method_name, RBUS_MAX_NAME_LENGTH, "%s.%s", component_id, "GetHealth()" );
+                        rbusDataElement_t dataElements[3] = {
+                            {get_attributes_method_name, RBUS_ELEMENT_TYPE_METHOD, {NULL, NULL, NULL, NULL, NULL, NULL}},
+                            {set_attributes_method_name, RBUS_ELEMENT_TYPE_METHOD, {NULL, NULL, NULL, NULL, NULL, NULL}},
+                            {get_health_method_name, RBUS_ELEMENT_TYPE_METHOD, {NULL, NULL, NULL, NULL, NULL, NULL}}                   
+                        };
+                        rc = rbus_regDataElements(handle, 3, dataElements);
+                        if(rc != RBUS_ERROR_SUCCESS)
+                        {
+                           CcspTraceWarning(("%s: rbus_regDataElements failed: %d for getAttributes\n", component_id,rc));
+                        }
                     }
                 }
             }
