@@ -235,6 +235,7 @@ static void rbusValueChange_handlePublish(ValueChangeRecord* rec, parameterValSt
 
     rbusMessage_SetString(msg, rec->parameter);/*event name*/
     rbusMessage_SetInt32(msg, RBUS_EVENT_VALUE_CHANGED);/*event type*/
+    rbusMessage_SetInt32(msg, 1); /*hasEventData*/
     rbusMessage_SetString(msg, NULL);/*object name*/
     rbusMessage_SetInt32(msg, RBUS_OBJECT_SINGLE_INSTANCE);/*object type*/
     rbusMessage_SetInt32(msg, filterResult == -1 ? 2 : 3);/*number properties*/
