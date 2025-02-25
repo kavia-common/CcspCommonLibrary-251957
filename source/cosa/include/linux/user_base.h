@@ -128,30 +128,52 @@ typedef  pthread_mutex_t                        USER_LOCK, *PUSER_LOCK;
 typedef  sem_t                                  USER_SEMAPHORE,  *PUSER_SEMAPHORE;
 typedef  USER_LOCK                              USER_SPINLOCK;
 
+#ifndef CHAR
+typedef char CHAR;
+#endif
+#ifndef INT
+typedef int INT;
+#endif
+#ifndef UINT
+typedef unsigned int UINT;
+#endif
+#ifndef UCHAR
+typedef unsigned char UCHAR;
+#endif
+#ifndef LONG
+typedef long LONG;
+#endif
+#ifndef ULONG
+typedef unsigned long ULONG;
+#endif
+#ifndef SHORT
+typedef short SHORT;
+#endif
+#ifndef USHORT
+typedef unsigned short USHORT;
+#endif
+#ifndef BOOL
+typedef unsigned char BOOL;
+#endif
+
 typedef  void                       VOID,           *PVOID;
-typedef  char                       CHAR,           *PCHAR,   *LPSTR;
-typedef  int                        INT,            *PINT;
-typedef  unsigned int               UINT,           *PUINT;
-typedef  char                       *PSTR;
-typedef  const char                 *PCSTR;
-typedef  unsigned char              BYTE,           * PBYTE;
-typedef  unsigned char              UCHAR,          *PUCHAR;
-typedef  long                       LONG,           *PLONG;
-typedef  unsigned long              ULONG,          *PULONG;
-typedef  short                      SHORT,          *PSHORT;
-typedef  unsigned short             USHORT,         *PUSHORT;
+typedef  char                                       *PCHAR,   *LPSTR;
+typedef  int                                        *PINT;
+typedef  unsigned int                               *PUINT;
+typedef  char                                       *PSTR;
+typedef  const char                                 *PCSTR;
+typedef  unsigned char              BYTE,           *PBYTE;
+typedef  unsigned char                              *PUCHAR;
+typedef  long                                       *PLONG;
+typedef  unsigned long                              *PULONG;
+typedef  short                                      *PSHORT;
+typedef  unsigned short                             *PUSHORT;
 typedef  double                     DOUBLE,         *PDOUBLE;
 typedef  float                      FLOAT,          *PFLOAT;
-typedef  UCHAR                      BOOLEAN,        *PBOOLEAN;
-typedef  UCHAR                      BOOL,           *PBOOL;
-typedef  ULONG                      ULONG64,        *PULONG64;
-/*typedef             int                 XSKT_SOCKET,            *PXSKT_SOCKET;*/
+typedef  unsigned char              BOOLEAN,        *PBOOLEAN;
+typedef  unsigned char                              *PBOOL;
+typedef  unsigned long long         ULONG64,        *PULONG64;
 
-/*
-#ifndef  bool
-typedef  UCHAR bool;
-#endif
- */
 #ifndef FALSE
 #define  FALSE                  0
 #endif
