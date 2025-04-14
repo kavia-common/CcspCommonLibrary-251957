@@ -455,6 +455,7 @@ int CcspBaseIf_setParameterValues(
     UNREFERENCED_PARAMETER(dbus_path);
     int i = 0;
     int ret = CCSP_SUCCESS;
+    char* pFailedElement = NULL;
     rbusError_t rbus_ret = RBUS_ERROR_SUCCESS;
     CCSP_MESSAGE_BUS_INFO *bus_info = (CCSP_MESSAGE_BUS_INFO *)bus_handle;
     if (*invalidParameterName)
@@ -512,7 +513,12 @@ int CcspBaseIf_setParameterValues(
                 }
             }
             rbusSetOptions_t opts = {commit, sessionId};
-            rbus_ret = rbus_setMulti(bus_info->rbus_handle, size, properties, &opts);
+            rbus_ret = rbus_setMultiExt(bus_info->rbus_handle, size, properties, &opts, CcspBaseIf_timeout_rbus, &pFailedElement);
+            if(pFailedElement != NULL)
+            {
+               *invalidParameterName = AnscCloneString((char *)pFailedElement);
+               free(pFailedElement);
+            }
         }
         if (rbus_ret == RBUS_ERROR_SUCCESS)
         {

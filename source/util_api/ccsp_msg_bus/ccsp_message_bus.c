@@ -135,6 +135,7 @@ static int               thread_path_message_func_rbus(const char * destination,
 static int               analyze_reply(DBusMessage*, DBusMessage*, DBusMessage**);
 static int cssp_event_subscribe_override_handler_rbus(char const* object,  char const* paramName,  char const* eventName, char const* listener, int added, int componentId, int interval, int duration, rbusFilter_t filter, void* userData);
 static void Ccsp_Rbus_ReadPayload(rbusMessage payload, int32_t* componentId, int32_t* interval, int32_t* duration, rbusFilter_t* filter);
+extern void rbusPropertyList_appendToMessage(rbusProperty_t prop, rbusMessage msg);
 
 // External Interface, defined in ccsp_message_bus.h
 /*
@@ -152,6 +153,25 @@ int  CCSP_Message_Bus_Send_Msg_Block(void*, DBusMessage*, int, DBusMessage**);
 */
 
 // IMPLEMENTATION
+static rbusValueType_t rbus_GetDataType(enum dataType_e dt)
+{
+     switch(dt)
+     {
+     case ccsp_string: return RBUS_STRING;
+     case ccsp_int: return RBUS_INT32;
+     case ccsp_unsignedInt: return RBUS_UINT32;
+     case ccsp_boolean: return RBUS_BOOLEAN;
+     case ccsp_dateTime: return RBUS_DATETIME;
+     case ccsp_base64: return RBUS_BYTES;
+     case ccsp_long: return RBUS_INT64;
+     case ccsp_unsignedLong: return RBUS_UINT64;
+     case ccsp_float: return RBUS_SINGLE;
+     case ccsp_double: return RBUS_DOUBLE;
+     case ccsp_byte: return RBUS_BYTE;
+     case ccsp_none:
+     default: return RBUS_NONE;
+     }
+}
 
 /* Helper function to calculate a timeout based on monotonic clock if available */
 inline
@@ -1907,30 +1927,40 @@ static int thread_path_message_func_rbus(const char * destination, const char * 
         }
         else if(!strncmp(method, METHOD_SETPARAMETERVALUES, MAX_METHOD_NAME_LENGTH) && func->setParameterValues)
         {
-            int param_size = 0, i = 0, result = 0;
+            int param_size = 0, i = 0, result = 0,size = 0, rollBack = 0;
             parameterValStruct_t * parameterVal = 0;
             unsigned int writeID = DSLH_MPA_ACCESS_CONTROL_CLI;
             const char * writeID_str = NULL;
+            parameterValStruct_t **cachedVal = 0;
+            char **cachedParameterNames = 0;
             int32_t sessionId = 0, tmp = 0;
             dbus_bool commit = 0;
             char *invalidParameterName = 0;
+            char *cachedFailedElement = NULL;
             int32_t dataType = 0;
+            int32_t err = 0;
+            int32_t ret_code = 0;
             char *tmpParamVal = NULL;
-
+            rbusValue_t value = NULL;
+            rbusProperty_t properties = NULL;
+            rbusProperty_t cachedProperties = NULL;
             rbusMessage_GetInt32(request, &sessionId);
             if(rbusMessage_GetString(request, &writeID_str) == RT_OK)
                 writeID = string_to_writeid(writeID_str);
+            rbusMessage_GetInt32(request, &rollBack);
             rbusMessage_GetInt32(request, (int32_t*)&param_size);
             if(param_size > 0)
             {
                 parameterVal = bus_info->mallocfunc(param_size*sizeof(parameterValStruct_t ));
                 memset(parameterVal, 0, param_size*sizeof(parameterValStruct_t ));
+                cachedParameterNames = bus_info->mallocfunc(param_size*sizeof(char *));
+                memset(cachedParameterNames, 0, param_size*sizeof(char *));
             }
-
             for(i = 0; i < param_size; i++)
             {
                 parameterVal[i].parameterName = NULL;
                 parameterVal[i].parameterValue = NULL;
+                cachedParameterNames[i] = NULL;
                 rbusMessage_GetString(request, (const char**)&parameterVal[i].parameterName);
                 rbusMessage_GetInt32(request, &dataType);
                 if (dataType < RBUS_BOOLEAN)
@@ -1951,20 +1981,66 @@ static int thread_path_message_func_rbus(const char * destination, const char * 
                 {
                     ccsp_handle_rbus_component_reply (bus_info, request, (rbusValueType_t) dataType, &parameterVal[i].type, &parameterVal[i].parameterValue);
                 }
+                cachedParameterNames[i] = strdup(parameterVal[i].parameterName);
             }
             const char *str = NULL;
             rbusMessage_GetString(request, &str); //commit
             commit = (str && strcasecmp(str, "TRUE") == 0)?1:0;
+            if(rollBack == 1)
+            {
+                 ret_code = func->getParameterValues(writeID, cachedParameterNames, param_size, &size, &cachedVal, func->getParameterValues_data);
+                 if(ret_code != CCSP_SUCCESS)
+                 {
+                     CcspTraceWarning(("Retrieving values to current data failed with result %d\n", ret_code));
+                 }
+            }
             result = func->setParameterValues(sessionId, writeID, parameterVal, param_size, commit,&invalidParameterName, func->setParameterValues_data);
-            CcspTraceDebug(("setParameterValues result %d\n", result));
+            if(result != CCSP_SUCCESS)
+                CcspTraceWarning(("setParameterValues failed with result %d\n", result));
+            // Based on study done on RDKB-58643, Rolling back values only if error is CCSP_ERR_INVALID_PARAMETER_VALUE.
+            if(result == CCSP_ERR_INVALID_PARAMETER_VALUE && rollBack == 1)
+            {
+                for(i=0; i < size; i++)
+                {
+                     err = func->setParameterValues(sessionId, writeID, cachedVal[i], 1, commit,&cachedFailedElement, func->setParameterValues_data);
+                     if(err != CCSP_SUCCESS && cachedFailedElement != NULL)
+                     {
+                        CcspTraceWarning(("Reverting paramValues of %s to initial values failed\n",cachedFailedElement));
+                     }
+                }
+                if(cachedFailedElement != NULL)
+                     bus_info->freefunc(cachedFailedElement);
+            }
             rbusMessage_Init(response);
             tmp = result;
             rbusMessage_SetInt32(*response, tmp); //result
+            if (result == CCSP_SUCCESS && ret_code == CCSP_SUCCESS)
+            {
+                for(i =0; i < size; i++)
+                {
+                    if(cachedVal[i]->parameterValue != NULL)
+                    {
+                        rbusValueType_t type = rbus_GetDataType(cachedVal[i]->type);
+                        rbusValue_Init(&value);
+                        rbusValue_SetFromString(value, type, cachedVal[i]->parameterValue);
+                        rbusProperty_Init(&cachedProperties, cachedVal[i]->parameterName, value);
+                        rbusValue_Release(value);
+                        if(properties == NULL)
+                             properties = cachedProperties;
+                        else
+                        {
+                             rbusProperty_Append(properties, cachedProperties);
+                             rbusProperty_Release(cachedProperties);
+                        }
+                    }
+                }
+                rbusPropertyList_appendToMessage(properties, *response);
+                rbusProperty_Release(properties);
+            }
             if(invalidParameterName != NULL)
                 rbusMessage_SetString(*response, invalidParameterName); //invalid param
             else
                 rbusMessage_SetString(*response, ""); //invalid param
-
             for(i = 0; i < param_size; i++)
             {
                 if(parameterVal[i].parameterValue)
@@ -1972,7 +2048,18 @@ static int thread_path_message_func_rbus(const char * destination, const char * 
                     bus_info->freefunc(parameterVal[i].parameterValue);
                 }
             }
-
+            if (cachedParameterNames != NULL)
+            {
+                for (i = 0; i < param_size; i++)
+                {
+                    if (cachedParameterNames[i] != NULL)
+                    {
+                        free(cachedParameterNames[i]);
+                    }
+                }
+                bus_info->freefunc(cachedParameterNames);
+            }
+            free_parameterValStruct_t(bus_info, size, cachedVal);
             bus_info->freefunc(parameterVal);
             bus_info->freefunc(invalidParameterName);
             return DBUS_HANDLER_RESULT_HANDLED;
