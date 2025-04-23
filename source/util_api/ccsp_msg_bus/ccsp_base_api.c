@@ -441,7 +441,7 @@ int PSM_Get_Record_Value_rbus
     return ret;
 }
 
-int CcspBaseIf_setParameterValues_rbus(
+int CcspBaseIf_setParameterValues(
     void* bus_handle,
     const char* dst_component_id,
     char* dbus_path,
@@ -522,21 +522,6 @@ int CcspBaseIf_setParameterValues_rbus(
             ret = CCSP_SUCCESS;
     }
     return ret;
-}
-
-int CcspBaseIf_setParameterValues(
-        void* bus_handle,
-        const char* dst_component_id,
-        char* dbus_path,
-        int sessionId,
-        unsigned int writeID,
-        parameterValStruct_t *val,
-        int size,
-        dbus_bool commit,
-        char ** invalidParameterName
-        )
-{
-    return CcspBaseIf_setParameterValues_rbus(bus_handle, dst_component_id, dbus_path,sessionId, writeID,val,size,commit,invalidParameterName);
 }
 
 int CcspBaseIf_setCommit_rbus(
@@ -859,6 +844,11 @@ int CcspBaseIf_setParameterAttributes_rbus(
         {
             CcspTraceError(("NOTIFICATION: %s : CcspBaseIf_setParameterValues failed. ret value = %d \n", __FUNCTION__, ret1));
             CcspTraceError(("NOTIFICATION: %s : Parameter = %s \n", __FUNCTION__, notif_val[0].parameterValue));
+            if(faultParam != NULL)
+            {
+                free(faultParam);
+                faultParam = NULL;
+            }
         }
     }
     for(i = 0; (unsigned int)i < notification_count ; i++)
