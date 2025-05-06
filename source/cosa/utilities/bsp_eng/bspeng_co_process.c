@@ -1642,7 +1642,7 @@ BspTemplateObjPrintData
             char                    buf[16];
 
             BSP_TEMPLATE_DOUBLE_TO_STRING(buf, (int)pBrData->Value.r);
-            AnscTrace(buf);
+            AnscTrace("%s", buf);
         }
 #else
         AnscTrace("%f ", pBrData->Value.r);
