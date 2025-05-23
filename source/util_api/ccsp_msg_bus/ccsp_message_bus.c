@@ -48,6 +48,7 @@
 #include <dslh_definitions_database.h>
 #include "ccsp_rbus_value_change.h"
 #include "ccsp_rbus_intervalsubscription.h"
+#include "ccsp_rbus_subscription.h"
 #include "safec_lib_common.h"
 
 #include <sys/time.h>
@@ -93,7 +94,6 @@ extern void rbusEventData_appendToMessage(rbusEvent_t* event, rbusFilter_t filte
 extern void rbusObject_initFromMessage(rbusObject_t* obj, rbusMessage msg);
 extern void rbusObject_appendToMessage(rbusObject_t obj, rbusMessage msg);
 // GLOBAL VAR
-
 // TYPE DEF
 typedef struct
 {
@@ -133,7 +133,6 @@ static int               CCSP_Message_Bus_Register_Path_Priv(void*, const char*,
 static int               CCSP_Message_Bus_Register_Path_Priv_rbus(void*, rbus_callback_t, void*);
 static int               thread_path_message_func_rbus(const char * destination, const char * method, rbusMessage in, void * user_data, rbusMessage *out, const rtMessageHeader* hdr);
 static int               analyze_reply(DBusMessage*, DBusMessage*, DBusMessage**);
-static int cssp_event_subscribe_override_handler_rbus(char const* object,  char const* paramName,  char const* eventName, char const* listener, int added, int componentId, int interval, int duration, rbusFilter_t filter, void* userData);
 static void Ccsp_Rbus_ReadPayload(rbusMessage payload, int32_t* componentId, int32_t* interval, int32_t* duration, rbusFilter_t* filter);
 extern void rbusPropertyList_appendToMessage(rbusProperty_t prop, rbusMessage msg);
 
@@ -1070,7 +1069,7 @@ CCSP_Message_Bus_Init
                 }
                 else
                 {
-                    if(strcmp(component_id,"eRT.com.cisco.spvtg.ccsp.tr069pa") == 0)
+                    if(component_id && (strcmp(component_id,"eRT.com.cisco.spvtg.ccsp.tr069pa") == 0))
                     {
                         rbusDataElement_t dataElements[2] = {
                             {CCSP_DIAG_COMPLETE_SIGNAL, RBUS_ELEMENT_TYPE_EVENT, {NULL, NULL, NULL, NULL, NULL, NULL}},
@@ -1082,7 +1081,7 @@ CCSP_Message_Bus_Init
                             CcspTraceWarning(("%s: rbus_regDataElements failed: %d\n", component_id,rc));
                         }
                     }
-                    else if(strcmp(component_id,"eRT.com.cisco.spvtg.ccsp.rm") == 0)
+                    else if(component_id && (strcmp(component_id,"eRT.com.cisco.spvtg.ccsp.rm") == 0))
                     {
                         rbusDataElement_t dataElements[1] = {
                             {CCSP_SYSTEM_REBOOT_SIGNAL, RBUS_ELEMENT_TYPE_EVENT, {NULL, NULL, NULL, NULL, NULL, NULL}}
@@ -1092,7 +1091,7 @@ CCSP_Message_Bus_Init
                             RBUS_LOG_ERR("%s : rbus_regDataElements returns Err: %d for systemRebootSignal", __FUNCTION__, rc);
                     }
 
-                    if ((strcmp(component_id, "ccsp.busclient") != 0) && (strcmp(component_id, "ccsp.phpextension") != 0))
+                    if (component_id && (strcmp(component_id, "ccsp.busclient") != 0) && (strcmp(component_id, "ccsp.phpextension") != 0))
                     {
                         char get_attributes_method_name[RBUS_MAX_NAME_LENGTH] = {0};
                         char set_attributes_method_name[RBUS_MAX_NAME_LENGTH] = {0};
@@ -1129,6 +1128,7 @@ CCSP_Message_Bus_Exit
 
     rbusCoreError_t err = RBUSCORE_SUCCESS;
     err = rbus_unregisterObj(bus_info->component_id);
+    Ccsp_RbusSubscriptions_destory(bus_info->component_id);
     if(RBUSCORE_SUCCESS != err)
         CcspTraceError(("<%s>: rbus_unregisterObj for component %s fails with %d\n", __FUNCTION__, bus_info->component_id, err));
     int rc = rbus_close(bus_info->rbus_handle);
@@ -1986,7 +1986,7 @@ static int thread_path_message_func_rbus(const char * destination, const char * 
             const char *str = NULL;
             rbusMessage_GetString(request, &str); //commit
             commit = (str && strcasecmp(str, "TRUE") == 0)?1:0;
-            if(rollBack == 1)
+            if ((rollBack == 1) && func->getParameterValues)
             {
                  ret_code = func->getParameterValues(writeID, cachedParameterNames, param_size, &size, &cachedVal, func->getParameterValues_data);
                  if(ret_code != CCSP_SUCCESS)
@@ -2466,52 +2466,37 @@ static int thread_path_message_func_rbus(const char * destination, const char * 
                     }
                     else
                     {
-                        rbusMessage_Init(&req);
-                        /* Handling Wildcard subscription */
-                        tmpPtr = strstr (eventName, "*");
-                        if (tmpPtr)
-                        {
-                            char paramName[RBUS_MAX_NAME_LENGTH] = {0};
-                            snprintf(paramName, RBUS_MAX_NAME_LENGTH, "%s", (char *)eventName);
-                            get_recursive_wildcard_parameterNames(bus_info, paramName, &req, &param_size);
-                            is_wildcard_query = true;
-                        }
-                        else
-                        {
-                            rbusMessage_SetString(req, eventName);
-                            param_size++;
-                        }
+                        err = ccsp_rbus_event_subscribe_override_handler(NULL, eventName, sender, added,
+                                componentId, interval, duration, filter, user_data);
+                        rbusMessage_SetInt32(*response, err);
 
-                        rbusObject_t data = NULL;
-                        rbusProperty_t tmpProperties = NULL;
-                        rbusObject_Init(&data, NULL);
-                        for (i = 0; i < param_size; i++)
+                        /* Handling Intial value */
+                        if(publishOnSubscribe)
                         {
-                            char *parameter_name = 0;
-                            rbusMessage_GetString(req, (const char**)&parameter_name);
-
-                            /* Handling interval based subscription */
-                            if (interval)
+                            rbusMessage_Init(&req);
+                            /* Handling Wildcard subscription */
+                            tmpPtr = strstr (eventName, "*");
+                            if (tmpPtr)
                             {
-                                if (i == 0)
-                                {
-                                    err = cssp_event_subscribe_override_handler_rbus(NULL, parameter_name, eventName,
-                                            sender, added, componentId, interval, duration, filter, user_data);
-                                }
+                                char paramName[RBUS_MAX_NAME_LENGTH] = {0};
+                                snprintf(paramName, RBUS_MAX_NAME_LENGTH, "%s", (char *)eventName);
+                                get_recursive_wildcard_parameterNames(bus_info, paramName, &req, &param_size);
+                                is_wildcard_query = true;
                             }
                             else
                             {
-                                err = cssp_event_subscribe_override_handler_rbus(NULL, parameter_name, eventName,
-                                        sender, added, componentId, interval, duration, filter, user_data);
+                                rbusMessage_SetString(req, eventName);
+                                param_size++;
                             }
-                            if (i == 0)
-                            {
-                                rbusMessage_SetInt32(*response, err);
 
-                            }
-                            /* Handling Intial value */
-                            if(publishOnSubscribe)
+                            rbusObject_t data = NULL;
+                            rbusProperty_t tmpProperties = NULL;
+                            rbusObject_Init(&data, NULL);
+                            for (i = 0; i < param_size; i++)
                             {
+                                char *parameter_name = 0;
+                                rbusMessage_GetString(req, (const char**)&parameter_name);
+
                                 /*get wildcard qurey initial value*/
                                 if (is_wildcard_query)
                                 {
@@ -2526,8 +2511,11 @@ static int thread_path_message_func_rbus(const char * destination, const char * 
                                     if (func->getParameterValues)
                                     {
                                         err = func->getParameterValues(writeID, (char **)&parameter_name, 1, &size, &val , func->getParameterValues_data);
-                                        rbusProperty_AppendString(tmpProperties, parameter_name, val[0]->parameterValue);
-                                        free_parameterValStruct_t(bus_info, size, val);
+                                        if (err == CCSP_SUCCESS)
+                                        {
+                                            rbusProperty_AppendString(tmpProperties, parameter_name, val[0]->parameterValue);
+                                            free_parameterValStruct_t(bus_info, size, val);
+                                        }
                                     }
                                 }
                                 else
@@ -2584,14 +2572,17 @@ static int thread_path_message_func_rbus(const char * destination, const char * 
                                             unsigned int writeID = DSLH_MPA_ACCESS_CONTROL_ACS;
                                             size = 0;
                                             err = func->getParameterValues(writeID, (char **)&parameter_name, 1, &size, &val , func->getParameterValues_data);
-                                            rbusValue_SetString(value, val[0]->parameterValue);
-                                            rbusObject_SetValue(data, "initialValue", value);
-                                            rbusValue_Release(value);
-                                            free_parameterValStruct_t(bus_info, size, val);
+                                            if (err == CCSP_SUCCESS)
+                                            {
+                                                rbusValue_SetString(value, val[0]->parameterValue);
+                                                rbusObject_SetValue(data, "initialValue", value);
+                                                rbusValue_Release(value);
+                                                free_parameterValStruct_t(bus_info, size, val);
+                                            }
                                         }
                                         else
                                         {
-                                            err = RBUS_ERROR_INVALID_OPERATION;
+                                            //err = RBUS_ERROR_INVALID_OPERATION;
                                             rbusMessage_SetInt32(*response, 0); /* No initial value returned, as get handler is not present */
                                             RBUS_LOG_ERR("Get handler does not exist %s", parameter_name);
                                         }
@@ -2612,12 +2603,12 @@ static int thread_path_message_func_rbus(const char * destination, const char * 
                                     rbusEventData_appendToMessage(&event, filter, interval, duration, componentId, *response);
                                 }
                             }
+                            if(req)
+                                rbusMessage_Release(req);
+                            rbusObject_Release(data);
+                            if (tmpProperties)
+                                rbusProperty_Release(tmpProperties);
                         }
-
-                        if(req)
-                            rbusMessage_Release(req);
-                        rbusObject_Release(data);
-                        rbusProperty_Release(tmpProperties);
                     }
                     if(payload)
                     {
@@ -2670,67 +2661,6 @@ static void Ccsp_Rbus_ReadPayload(
         if(hasFilter)
             rbusFilter_InitFromMessage(filter, payload);
     }
-}
-
-/*
- *  Added to support rbus value-change detection
- *  This will check if eventName refers to a parameter (and not an event like CCSP_SYSTEM_READY_SIGNAL)
- *  If its a parameter it will assume value-change is desired and pass the data to Ccsp_RbusValueChange api to handle it
- */
-static int cssp_event_subscribe_override_handler_rbus(
-    char const* object,
-    char const* paramName,
-    char const* eventName,
-    char const* listener,
-    int added,
-    int componentId,
-    int interval,
-    int duration,
-    rbusFilter_t filter,
-    void* userData)
-{
-    size_t slen;
-    (void)object;
-
-    //determine if eventName is a parameter
-    slen = strlen(eventName);
-    if(slen < 7 || strncmp(eventName, "Device.", 7) != 0 || eventName[slen-1] == '!')
-    {
-        //not a parameter so return special error so rbus_core will search its registered event list for actual events like CCSP_SYSTEM_READY_SIGNAL
-        CcspTraceWarning(("%s: ignored %s\n", __FUNCTION__, eventName));
-        return RBUSCORE_ERROR_SUBSCRIBE_NOT_HANDLED;
-    }
-
-    CcspTraceDebug(("%s: %s\n", __FUNCTION__, eventName));
-    if (interval)
-    {
-        if ((duration != 0) && (duration < interval))
-        {
-            CcspTraceError(("Invalid parameter, the duration should be greater than the interval.\n"));
-            return RBUSCORE_ERROR_INVALID_PARAM;
-        }
-        if(added)
-        {
-            Ccsp_RbusInterval_Subscribe(userData, listener, eventName, componentId, interval, duration, filter);
-        }
-        else
-        {
-            Ccsp_RbusInterval_Unsubscribe(userData, listener, eventName, componentId, interval, duration, filter);
-        }
-    }
-    else
-    {
-        if(added)
-        {
-            Ccsp_RbusValueChange_Subscribe(userData, listener, paramName, eventName, componentId, interval, duration, filter);
-        }
-        else
-        {
-            Ccsp_RbusValueChange_Unsubscribe(userData, listener, paramName, eventName, componentId, filter);
-        }
-    }
-
-    return RBUSCORE_SUCCESS;
 }
 
 int 

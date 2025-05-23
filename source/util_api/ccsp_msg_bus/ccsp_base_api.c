@@ -41,7 +41,7 @@
 #include <ccsp_base_api.h>
 #include <rbus_message_bus.h>
 #include <dslh_definitions_database.h>
-
+#include <ccsp_rbus_subscription.h>
 #ifdef PSM_SLAP_VAR
 #include <slap_definitions.h>
 #endif
@@ -514,7 +514,7 @@ int CcspBaseIf_setParameterValues(
             }
             rbusSetOptions_t opts = {commit, sessionId};
             rbus_ret = rbus_setMultiExt(bus_info->rbus_handle, size, properties, &opts, CcspBaseIf_timeout_rbus, &pFailedElement);
-            if(pFailedElement != NULL)
+            if ((rbus_ret != RBUS_ERROR_SUCCESS) && (pFailedElement != NULL))
             {
                *invalidParameterName = AnscCloneString((char *)pFailedElement);
                free(pFailedElement);
@@ -1397,6 +1397,10 @@ static int registerComponentWithCr_rbus(rbusHandle_t rbus_handle, const char *co
     {
         rbusObject_Release(inParams);
     }
+    if (outParams)
+    {
+        rbusObject_Release(outParams);
+    }
     if(err != 0)
     {
         RBUS_LOG_ERR("registerComponentWithCr for Device.CR.RegisterComponent() for %s got returnCode Err: %d\n", component_name, err);
@@ -1423,7 +1427,10 @@ int CcspBaseIf_registerCapabilities_rbus(
     int failedIndex = 0;
     int ret = CCSP_SUCCESS;
     int err;
+    int isSubCacheLoaded = 0;
     CCSP_MESSAGE_BUS_INFO *bus_info = (CCSP_MESSAGE_BUS_INFO *)bus_handle;
+
+    isSubCacheLoaded = Ccsp_RbusSubscriptions_create(component_name);
     for(i = 0; i < size; i++)
     {
         rbusDataElement_t dataElements[1] = {
@@ -1435,6 +1442,14 @@ int CcspBaseIf_registerCapabilities_rbus(
             failedIndex = i + 1;
             break;
         }
+    }
+    if (isSubCacheLoaded && (err == RBUS_ERROR_SUCCESS))
+    {
+        Ccsp_RbusSubscriptions_resubscribeElementCache(bus_handle);
+    }
+    else if (isSubCacheLoaded && (err != RBUS_ERROR_SUCCESS))
+    {
+        Ccsp_RbusSubscriptionCacheList_destory();
     }
     if (RBUS_ERROR_SUCCESS == err)
     {
