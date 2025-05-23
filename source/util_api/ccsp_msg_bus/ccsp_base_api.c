@@ -422,7 +422,6 @@ int PSM_Get_Record_Value_rbus
                         bus_info->freefunc(sValue);
                     }
                 }
-                CcspTraceWarning((" PSM_GET_RBUS : %s Param [%d] Name = %s, Type = %d, Value = %s\n", bus_info->component_id, i,val[i]->parameterName, val[i]->type, val[i]->parameterValue));
                 next = rbusProperty_GetNext(next);
             }
         }
